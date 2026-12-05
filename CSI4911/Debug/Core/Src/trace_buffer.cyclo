@@ -1,0 +1,9 @@
+../Core/Src/trace_buffer.c:15:17:Trace_GetTimestamp	1
+../Core/Src/trace_buffer.c:20:17:Trace_GetTaskId	2
+../Core/Src/trace_buffer.c:35:13:Trace_Record	2
+../Core/Src/trace_buffer.c:57:6:Trace_Init	1
+../Core/Src/trace_buffer.c:68:6:TraceBuffer_Pop	3
+../Core/Src/trace_buffer.c:89:10:TraceBuffer_GetOverflowCount	1
+../Core/Src/trace_buffer.c:94:10:TraceBuffer_GetCount	2
+../Core/Src/trace_buffer.c:107:6:Trace_OnTaskSwitchedIn	1
+../Core/Src/trace_buffer.c:112:6:Trace_OnTaskSwitchedOut	1

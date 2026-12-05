@@ -1,0 +1,3 @@
+../Core/Src/trace_transport.c:56:6:TraceTransport_Init	1
+../Core/Src/trace_transport.c:81:6:TraceTransport_SendPending	10
+../Core/Src/trace_transport.c:135:10:TraceTransport_GetErrorCount	1

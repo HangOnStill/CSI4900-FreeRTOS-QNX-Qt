@@ -1,0 +1,6 @@
+../Core/Src/app_freertos.c:99:13:RunPeriodicTask	32	static
+../Core/Src/app_freertos.c:116:6:MX_FREERTOS_Init	8	static
+../Core/Src/app_freertos.c:126:6:StartTask_Sensor	16	static
+../Core/Src/app_freertos.c:132:6:StartTask_Control	16	static
+../Core/Src/app_freertos.c:138:6:StartTask_Logger	16	static
+../Core/Src/app_freertos.c:144:6:StartTask_Communication	24	static
