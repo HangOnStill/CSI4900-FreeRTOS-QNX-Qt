@@ -1,9 +1,7 @@
-../Core/Src/trace_transport.c:22:17:Trace_Crc16	32	static
-../Core/Src/trace_transport.c:45:13:Trace_WriteU16	16	static
-../Core/Src/trace_transport.c:51:13:Trace_WriteU32	16	static
-../Core/Src/trace_transport.c:59:6:TraceTransport_Init	40	static
-../Core/Src/trace_transport.c:86:6:TraceTransport_RunLoopbackTest	24	static
-../Core/Src/trace_transport.c:123:6:TraceTransport_SendPending	48	static
-../Core/Src/trace_transport.c:178:10:TraceTransport_GetErrorCount	4	static
-../Core/Src/trace_transport.c:183:10:TraceTransport_GetTransmittedByteCount	4	static
-../Core/Src/trace_transport.c:188:10:TraceTransport_GetLoopbackReceiveCount	4	static
+../Core/Src/trace_transport.c:21:17:Trace_Crc16	32	static
+../Core/Src/trace_transport.c:44:13:Trace_WriteU16	16	static
+../Core/Src/trace_transport.c:50:13:Trace_WriteU32	16	static
+../Core/Src/trace_transport.c:58:6:TraceTransport_Init	40	static
+../Core/Src/trace_transport.c:85:6:TraceTransport_SendPending	48	static
+../Core/Src/trace_transport.c:140:10:TraceTransport_GetErrorCount	4	static
+../Core/Src/trace_transport.c:145:10:TraceTransport_GetTransmittedByteCount	4	static

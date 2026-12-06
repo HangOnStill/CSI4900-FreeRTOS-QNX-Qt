@@ -89,12 +89,10 @@ volatile uint32_t sensorReleaseCount;
 volatile uint32_t controlReleaseCount;
 volatile uint32_t loggerReleaseCount;
 volatile uint32_t communicationReleaseCount;
-volatile bool traceLoopbackPassed;
 volatile uint32_t debugTraceCount;
 volatile uint32_t debugTraceOverflow;
 volatile uint32_t debugTransportErrors;
 volatile uint32_t debugTransmittedBytes;
-volatile uint32_t debugLoopbackBytes;
 
 static void RunPeriodicTask(volatile uint32_t *releaseCount,
                             uint32_t period,
@@ -116,7 +114,6 @@ static void RunPeriodicTask(volatile uint32_t *releaseCount,
 void MX_FREERTOS_Init(void) {
   Trace_Init();
   TraceTransport_Init();
-  traceLoopbackPassed = TraceTransport_RunLoopbackTest();
   osThreadNew(StartTask_Sensor, NULL, &sensorTask_attributes);
   osThreadNew(StartTask_Control, NULL, &controlTask_attributes);
   osThreadNew(StartTask_Logger, NULL, &loggerTask_attributes);
@@ -154,7 +151,6 @@ void StartTask_Communication(void *argument)
     debugTraceOverflow = TraceBuffer_GetOverflowCount();
     debugTransportErrors = TraceTransport_GetErrorCount();
     debugTransmittedBytes = TraceTransport_GetTransmittedByteCount();
-    debugLoopbackBytes = TraceTransport_GetLoopbackReceiveCount();
     TraceTransport_SendPending();
     osDelayUntil(nextRelease);
   }

@@ -11,12 +11,11 @@
 #define TRACE_FRAME_BUFFER_SIZE (2U + 1U + 2U + 4U + 1U + \
                                 (TRACE_MAX_EVENTS_PER_FRAME * TRACE_EVENT_WIRE_SIZE) + 2U)
 #define TRACE_UART_TIMEOUT_MS 20U
-#define TRACE_LPUART_LOOPBACK_CR2_BIT (1UL << 18U)
+#define TRACE_UART_BAUD_RATE 115200U
 
 static uint32_t traceFrameSequence;
 static uint32_t traceTransportErrorCount;
 static uint32_t traceTransmittedByteCount;
-static uint32_t traceLoopbackReceiveCount;
 static uint8_t traceFrame[TRACE_FRAME_BUFFER_SIZE];
 
 static uint16_t Trace_Crc16(const uint8_t *data, uint32_t length)
@@ -60,64 +59,27 @@ void TraceTransport_Init(void)
 {
   GPIO_InitTypeDef gpioInit = {0};
 
-  __HAL_RCC_GPIOG_CLK_ENABLE();
-  __HAL_RCC_LPUART1_CLK_ENABLE();
-  __HAL_RCC_LPUART1_CONFIG(RCC_LPUART1CLKSOURCE_PCLK1);
+  __HAL_RCC_GPIOA_CLK_ENABLE();
+  __HAL_RCC_USART2_CLK_ENABLE();
+  __HAL_RCC_USART2_CONFIG(RCC_USART2CLKSOURCE_PCLK1);
 
-  gpioInit.Pin = GPIO_PIN_7 | GPIO_PIN_8;
+  gpioInit.Pin = GPIO_PIN_2;
   gpioInit.Mode = GPIO_MODE_AF_PP;
   gpioInit.Pull = GPIO_NOPULL;
   gpioInit.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
-  gpioInit.Alternate = GPIO_AF8_LPUART1;
-  HAL_GPIO_Init(GPIOG, &gpioInit);
+  gpioInit.Alternate = GPIO_AF7_USART2;
+  HAL_GPIO_Init(GPIOA, &gpioInit);
 
-  LPUART1->CR1 = 0U;
-  LPUART1->CR2 = 0U;
-  LPUART1->CR3 = 0U;
-  LPUART1->BRR = (256U * HAL_RCC_GetPCLK1Freq()) / 115200U;
-  LPUART1->CR1 = USART_CR1_TE | USART_CR1_UE;
+  USART2->CR1 = 0U;
+  USART2->CR2 = 0U;
+  USART2->CR3 = 0U;
+  USART2->BRR = (HAL_RCC_GetPCLK1Freq() + (TRACE_UART_BAUD_RATE / 2U)) /
+                TRACE_UART_BAUD_RATE;
+  USART2->CR1 = USART_CR1_TE | USART_CR1_UE;
 
   traceFrameSequence = 0U;
   traceTransportErrorCount = 0U;
   traceTransmittedByteCount = 0U;
-  traceLoopbackReceiveCount = 0U;
-}
-
-bool TraceTransport_RunLoopbackTest(void)
-{
-  const uint8_t testByte = 0xA5U;
-  uint32_t start = HAL_GetTick();
-
-  LPUART1->CR2 |= TRACE_LPUART_LOOPBACK_CR2_BIT;
-  LPUART1->CR1 |= USART_CR1_RE;
-
-  while ((LPUART1->ISR & USART_ISR_TXE_TXFNF) == 0U)
-  {
-    if ((HAL_GetTick() - start) >= TRACE_UART_TIMEOUT_MS)
-    {
-      LPUART1->CR2 &= ~TRACE_LPUART_LOOPBACK_CR2_BIT;
-      return false;
-    }
-  }
-
-  LPUART1->TDR = testByte;
-  traceTransmittedByteCount++;
-
-  start = HAL_GetTick();
-  while ((LPUART1->ISR & USART_ISR_RXNE_RXFNE) == 0U)
-  {
-    if ((HAL_GetTick() - start) >= TRACE_UART_TIMEOUT_MS)
-    {
-      LPUART1->CR2 &= ~TRACE_LPUART_LOOPBACK_CR2_BIT;
-      return false;
-    }
-  }
-
-  uint8_t receivedByte = (uint8_t)LPUART1->RDR;
-  traceLoopbackReceiveCount++;
-  LPUART1->CR2 &= ~TRACE_LPUART_LOOPBACK_CR2_BIT;
-
-  return receivedByte == testByte;
 }
 
 void TraceTransport_SendPending(void)
@@ -161,7 +123,7 @@ void TraceTransport_SendPending(void)
   uint32_t start = HAL_GetTick();
   for (uint32_t index = 0U; index < offset; index++)
   {
-    while ((LPUART1->ISR & USART_ISR_TXE_TXFNF) == 0U)
+    while ((USART2->ISR & USART_ISR_TXE_TXFNF) == 0U)
     {
       if ((HAL_GetTick() - start) >= TRACE_UART_TIMEOUT_MS)
       {
@@ -170,7 +132,7 @@ void TraceTransport_SendPending(void)
       }
     }
 
-    LPUART1->TDR = traceFrame[index];
+    USART2->TDR = traceFrame[index];
     traceTransmittedByteCount++;
   }
 }
@@ -183,9 +145,4 @@ uint32_t TraceTransport_GetErrorCount(void)
 uint32_t TraceTransport_GetTransmittedByteCount(void)
 {
   return traceTransmittedByteCount;
-}
-
-uint32_t TraceTransport_GetLoopbackReceiveCount(void)
-{
-  return traceLoopbackReceiveCount;
 }

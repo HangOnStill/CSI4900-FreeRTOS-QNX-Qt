@@ -65,8 +65,8 @@ all: main-build
 main-build: CSI4911.elf secondary-outputs
 
 # Tool invocations
-CSI4911.elf CSI4911.map: $(OBJS) $(USER_OBJS) C:\Users\Praxede\Downloads\uni\CSI4911\CSI4911\STM32L552ZETXQ_FLASH.ld makefile objects.list $(OPTIONAL_TOOL_DEPS)
-	arm-none-eabi-gcc -o "CSI4911.elf" @"objects.list" $(USER_OBJS) $(LIBS) -mcpu=cortex-m33 -T"C:\Users\Praxede\Downloads\uni\CSI4911\CSI4911\STM32L552ZETXQ_FLASH.ld" --specs=nosys.specs -Wl,-Map="CSI4911.map" -Wl,--gc-sections -static --specs=nano.specs -mfpu=fpv5-sp-d16 -mfloat-abi=hard -mthumb -Wl,--start-group -lc -lm -Wl,--end-group
+CSI4911.elf CSI4911.map: $(OBJS) $(USER_OBJS) C:\Users\novac\Downloads\Xavier_temp\CSI4900-FreeRTOS-QNX-Qt\CSI4911\STM32L552ZETXQ_FLASH.ld makefile objects.list $(OPTIONAL_TOOL_DEPS)
+	arm-none-eabi-gcc -o "CSI4911.elf" @"objects.list" $(USER_OBJS) $(LIBS) -mcpu=cortex-m33 -T"C:\Users\novac\Downloads\Xavier_temp\CSI4900-FreeRTOS-QNX-Qt\CSI4911\STM32L552ZETXQ_FLASH.ld" --specs=nosys.specs -Wl,-Map="CSI4911.map" -Wl,--gc-sections -static -z noexecstack --specs=nano.specs -mfpu=fpv5-sp-d16 -mfloat-abi=hard -mthumb -Wl,--start-group -lc -lm -Wl,--end-group
 	@echo 'Finished building target: $@'
 	@echo ' '
 

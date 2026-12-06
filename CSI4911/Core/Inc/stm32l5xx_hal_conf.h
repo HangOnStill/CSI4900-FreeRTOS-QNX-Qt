@@ -65,7 +65,7 @@
 /*#define HAL_SRAM_MODULE_ENABLED   */
 #define HAL_TIM_MODULE_ENABLED
 /*#define HAL_TSC_MODULE_ENABLED   */
-/* UART HAL is not included in this project; trace transport uses LPUART1 registers. */
+/* UART HAL is not included in this project; trace transport uses USART2 registers. */
 /*#define HAL_USART_MODULE_ENABLED   */
 /*#define HAL_WWDG_MODULE_ENABLED   */
 #define HAL_GPIO_MODULE_ENABLED
