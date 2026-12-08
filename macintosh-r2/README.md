@@ -9,7 +9,7 @@ On Windows with GCC in PATH:
 ```powershell
 cd macintosh-r2
 cmd /c build_host.cmd
-py -3 -m unittest tests.test_metrics_v2 tests.test_qt_export_v2 tests.test_timer_reference_v2 tests.test_r1_r2_consistency -v
+py -3 -m unittest tests.test_metrics_v2 tests.test_qt_export_v2 tests.test_timer_reference_v2 tests.test_r1_r2_consistency tests.test_uart_udp -v
 .\build\trace_metrics_v2_host.exe .\fixtures\config.csv .\fixtures\r2_nested_gap.csv 100
 ```
 
@@ -25,6 +25,28 @@ validates frame CRC and frame-sequence continuity, and writes normalized
 build/uart_collector_v1 --device /dev/ser2 --output decoded_events.csv --cycles-per-us 16
 ./build/trace_metrics_v2 fixtures/config.csv decoded_events.csv 10000
 ```
+
+For the first live STM32 → QNX → Windows network test, start the Windows receiver
+in PowerShell from this directory:
+
+```powershell
+.\tools\receive_udp_events.ps1 -Port 5005
+```
+
+Allow inbound UDP on port `5005` in Windows Firewall for the direct Ethernet
+network if prompted. On QNX, forward each decoded normalized event as one
+newline-terminated ASCII UDP datagram (while still printing it locally):
+
+```sh
+./build/uart_collector_v1 --device /dev/ser2 --cycles-per-us 16 \
+  --udp-host 169.254.208.246 --udp-port 5005
+```
+
+Replace the example host with the Windows PC's current Ethernet IPv4 address.
+Each datagram contains one existing `timestamp_us,EVENT,id` record, such as
+`1200,SWITCH_IN,1`. The same UDP options can be used with `--fixture` for a
+host-side forwarding test. UDP has no delivery guarantee; this step verifies
+basic forwarding and does not provide Qt integration or packet acknowledgments.
 
 Offline binary replay is also available:
 
@@ -42,7 +64,7 @@ target.
 
 Input: **validated, timestamp-ordered normalized microsecond events**, with explicit GAP on missing/corrupt frame or source overflow. Supported tokens: RELEASE, SWITCH_IN, SWITCH_OUT, COMPLETE, BLOCK, UNBLOCK, ISR_ENTER, ISR_EXIT, GAP. The optional `IDLE,<id>` configuration describes an observed idle actor. Unknown CPU time is never fabricated as idle. ISR inclusive durations and exclusive execution time differ under nesting. CPU/task/ISR/idle/unknown exclusive time sums to each window length.
 
-The source-derived November 15 STM32 v1 protocol contains only task switch events, so R2 **cannot infer release/complete/ISR/synchronization** from that stream. The R1 analyzer included here is a test/reference component, not a production UART collector. All wire protocol and live UDP/Qt interface changes require Xavier's review.
+The source-derived November 15 STM32 v1 protocol contains only task switch events, so R2 **cannot infer release/complete/ISR/synchronization** from that stream. The R1 analyzer included here is a test/reference component, not a production UART collector. The initial UDP prototype forwards the existing normalized CSV event lines; any production schema or Qt integration requires joint review.
 
 Offline exports: `docs/Step10_Export_Qt_Diagnostics.py` emits versioned `diagnostics.jsonl`, statistics, warnings and utilization CSVs. These are not yet implemented as live Qt panels. `docs/Step11_Timing_Reference_Compare.py` uses paired marker intervals and subtracts reference read overhead, but currently only synthetic example data exists. `docs/Step12_Run_Anomaly_Matrix.py` runs nine synthetic violation checks.
 

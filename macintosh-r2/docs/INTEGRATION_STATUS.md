@@ -18,13 +18,13 @@ Xavier: FreeRTOS baseline/task switches and trace ring, STM32 UART TX, QNX seria
 
 Inputs are normalized ordered microsecond events (not raw wire v1). Collector must detect CRC/sequence/source overflow and emit GAP; handle timebase wrap and reset; map stable task, ISR and synchronization IDs. In nested ISR accounting, CPU goes to the top ISR, then task, explicitly observed idle, or UNKNOWN. Partial/gap windows cannot be called precise total utilization. R1 computes deadline/response statistics only if RELEASE and COMPLETE are explicitly instrumented; do not derive those from switch-outs.
 
-Qt proposal: the offline exporter writes `csi4900.diagnostics.v1` JSONL records and CSV tables. An agreed UDP schema and Qt integration are not yet implemented. When using both R1 and R2 outputs, ensure they are produced from the same source and pass `--source-trace` to the exporter.
+Qt proposal: the offline exporter writes `csi4900.diagnostics.v1` JSONL records and CSV tables. The initial UART collector UDP prototype sends one newline-terminated `timestamp_us,EVENT,id` CSV record per datagram; this is a basic forwarding test contract, not the final versioned Qt/UDP schema. Qt integration remains unimplemented. When using both R1 and R2 outputs, ensure they are produced from the same source and pass `--source-trace` to the exporter.
 
 ## Xavier review requests
 
 1. Supply current firmware, QNX collector and Qt commits; November 15 may not be latest.
 2. Agree on distinct RELEASE/COMPLETE, ISR and mutex/semaphore/queue event IDs, object ownership and priority inheritance, timestamp source, overflow/loss counters, and clock epoch.
-3. Decide QNX normalized-event callback and Qt UDP/schema boundaries; test offline replay then live.
+3. Review the initial QNX normalized-event UDP prototype, agree on the production Qt/UDP schema, then test offline replay followed by live hardware forwarding.
 4. Coordinate NUCLEO wire pinout: remove Pi loopback *while both devices fully unpowered*, connect 3.3 V UART TX→Pi RX and common ground; optional reverse wire. No 5 V UART.
 5. Plan I1–I5 progression, priority inversion/overload/drop experiments, C0–C3, 30-minute run and independent STM32 timer comparison.
 

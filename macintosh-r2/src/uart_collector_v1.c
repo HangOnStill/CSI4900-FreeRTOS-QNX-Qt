@@ -12,10 +12,24 @@
 #include <string.h>
 #include <unistd.h>
 
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+typedef SOCKET UdpSocket;
+#define INVALID_UDP_SOCKET INVALID_SOCKET
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+typedef int UdpSocket;
+#define INVALID_UDP_SOCKET (-1)
+#endif
+
 #ifndef _WIN32
 #include <termios.h>
 #endif
 
+#define UDP_LINE_BUFFER_SIZE 64U
 #define FRAME_SYNC_0 0xA5U
 #define FRAME_SYNC_1 0x5AU
 #define PROTOCOL_VERSION 1U
@@ -38,6 +52,14 @@ typedef struct
   uint32_t task_map[256];
   int task_map_count;
 } Collector;
+
+typedef struct
+{
+  FILE *text_output;
+  UdpSocket socket;
+  struct sockaddr_in address;
+  int udp_enabled;
+} EventOutput;
 
 static uint16_t read_u16(const uint8_t *p)
 {
@@ -102,9 +124,72 @@ static int map_object(Collector *c, uint32_t object_hash)
   return -1;
 }
 
-static void emit_gap(FILE *out)
+static int emit_line(EventOutput *out, const char *line, size_t length)
 {
-  fprintf(out, "0,GAP,-1\n");
+#ifdef _WIN32
+  int sent;
+#else
+  ssize_t sent;
+#endif
+
+  if (fwrite(line, 1, length, out->text_output) != length ||
+      fflush(out->text_output) != 0)
+  {
+    fprintf(stderr, "Failed to write normalized event output\n");
+    return -1;
+  }
+
+  if (!out->udp_enabled)
+    return 0;
+
+#ifdef _WIN32
+  sent = sendto(out->socket, line, (int)length, 0,
+                (const struct sockaddr *)&out->address,
+                (int)sizeof(out->address));
+  if (sent == SOCKET_ERROR)
+  {
+    fprintf(stderr, "UDP sendto failed with Winsock error %d\n",
+            WSAGetLastError());
+    return -1;
+  }
+#else
+  sent = sendto(out->socket, line, length, 0,
+                (const struct sockaddr *)&out->address,
+                (socklen_t)sizeof(out->address));
+  if (sent < 0)
+  {
+    fprintf(stderr, "UDP sendto failed: %s\n", strerror(errno));
+    return -1;
+  }
+#endif
+
+  if ((size_t)sent != length)
+  {
+    fprintf(stderr, "UDP sendto wrote %d of %u bytes\n",
+            (int)sent, (unsigned int)length);
+    return -1;
+  }
+  return 0;
+}
+
+static int emit_gap(EventOutput *out)
+{
+  static const char line[] = "0,GAP,-1\n";
+  return emit_line(out, line, sizeof(line) - 1U);
+}
+
+static int emit_event(EventOutput *out, uint64_t timestamp_us,
+                      const char *event_name, int id)
+{
+  char line[UDP_LINE_BUFFER_SIZE];
+  int length = snprintf(line, sizeof(line), "%" PRIu64 ",%s,%d\n",
+                        timestamp_us, event_name, id);
+  if (length < 0 || (size_t)length >= sizeof(line))
+  {
+    fprintf(stderr, "Normalized event line exceeded its buffer\n");
+    return -1;
+  }
+  return emit_line(out, line, (size_t)length);
 }
 
 static uint64_t cycles_to_us(Collector *c, uint32_t cycles, uint32_t cycles_per_us)
@@ -129,7 +214,7 @@ static uint64_t cycles_to_us(Collector *c, uint32_t cycles, uint32_t cycles_per_
 }
 
 static int parse_frame(Collector *c, const uint8_t *frame, size_t size,
-                       FILE *out, uint32_t cycles_per_us)
+                       EventOutput *out, uint32_t cycles_per_us)
 {
   if (size < HEADER_SIZE || frame[0] != FRAME_SYNC_0 || frame[1] != FRAME_SYNC_1)
   {
@@ -152,7 +237,8 @@ static int parse_frame(Collector *c, const uint8_t *frame, size_t size,
       event_count > 8U)
   {
     c->invalid_frame_count++;
-    emit_gap(out);
+    if (emit_gap(out) != 0)
+      return -2;
     return -1;
   }
 
@@ -160,7 +246,8 @@ static int parse_frame(Collector *c, const uint8_t *frame, size_t size,
   if (crc_offset + 2U != size)
   {
     c->invalid_frame_count++;
-    emit_gap(out);
+    if (emit_gap(out) != 0)
+      return -2;
     return -1;
   }
 
@@ -169,14 +256,16 @@ static int parse_frame(Collector *c, const uint8_t *frame, size_t size,
   if (received_crc != calculated_crc)
   {
     c->crc_error_count++;
-    emit_gap(out);
+    if (emit_gap(out) != 0)
+      return -2;
     return -1;
   }
 
   if (c->serial != 0U && frame_sequence != c->serial + 1U)
   {
     c->frame_gap_count++;
-    emit_gap(out);
+    if (emit_gap(out) != 0)
+      return -2;
   }
   c->serial = frame_sequence;
   c->frame_count++;
@@ -194,12 +283,14 @@ static int parse_frame(Collector *c, const uint8_t *frame, size_t size,
       int id = map_object(c, object_hash);
       if (id > 0)
       {
-        fprintf(out, "%" PRIu64 ",%s,%d\n",
-                timestamp_us, type == 1U ? "SWITCH_IN" : "SWITCH_OUT", id);
+        if (emit_event(out, timestamp_us,
+                       type == 1U ? "SWITCH_IN" : "SWITCH_OUT", id) != 0)
+          return -2;
       }
       else
       {
-        emit_gap(out);
+        if (emit_gap(out) != 0)
+          return -2;
       }
     }
   }
@@ -248,8 +339,63 @@ static void print_usage(const char *program)
 {
   fprintf(stderr,
           "Usage: %s [--device /dev/ser2 | --fixture file]\n"
-          "          [--output file] [--cycles-per-us 16]\n",
+          "          [--output file] [--cycles-per-us 16]\n"
+          "          [--udp-host IPv4 --udp-port PORT]\n",
           program);
+}
+
+static int open_udp(EventOutput *out, const char *host, unsigned long port)
+{
+#ifdef _WIN32
+  WSADATA data;
+  if (WSAStartup(MAKEWORD(2, 2), &data) != 0)
+  {
+    fprintf(stderr, "WSAStartup failed\n");
+    return -1;
+  }
+#endif
+
+  memset(&out->address, 0, sizeof(out->address));
+  out->address.sin_family = AF_INET;
+  out->address.sin_port = htons((uint16_t)port);
+  if (inet_pton(AF_INET, host, &out->address.sin_addr) != 1)
+  {
+    fprintf(stderr, "Invalid IPv4 address: %s\n", host);
+#ifdef _WIN32
+    WSACleanup();
+#endif
+    return -1;
+  }
+
+  out->socket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (out->socket == INVALID_UDP_SOCKET)
+  {
+#ifdef _WIN32
+    fprintf(stderr, "UDP socket creation failed with Winsock error %d\n",
+            WSAGetLastError());
+    WSACleanup();
+#else
+    fprintf(stderr, "UDP socket creation failed: %s\n", strerror(errno));
+#endif
+    return -1;
+  }
+  out->udp_enabled = 1;
+  fprintf(stderr, "Forwarding normalized events to %s:%lu via UDP\n",
+          host, port);
+  return 0;
+}
+
+static void close_udp(EventOutput *out)
+{
+  if (!out->udp_enabled)
+    return;
+#ifdef _WIN32
+  closesocket(out->socket);
+  WSACleanup();
+#else
+  close(out->socket);
+#endif
+  out->udp_enabled = 0;
 }
 
 int main(int argc, char **argv)
@@ -257,6 +403,8 @@ int main(int argc, char **argv)
   const char *device = "/dev/ser2";
   const char *fixture = NULL;
   const char *output_path = NULL;
+  const char *udp_host = NULL;
+  unsigned long udp_port = 0UL;
   uint32_t cycles_per_us = 16U;
   Collector c;
   memset(&c, 0, sizeof(c));
@@ -270,6 +418,19 @@ int main(int argc, char **argv)
       fixture = argv[++i];
     else if (strcmp(argv[i], "--output") == 0 && i + 1 < argc)
       output_path = argv[++i];
+    else if (strcmp(argv[i], "--udp-host") == 0 && i + 1 < argc)
+      udp_host = argv[++i];
+    else if (strcmp(argv[i], "--udp-port") == 0 && i + 1 < argc)
+    {
+      char *end = NULL;
+      errno = 0;
+      udp_port = strtoul(argv[++i], &end, 10);
+      if (errno || !end || *end || udp_port == 0UL || udp_port > 65535UL)
+      {
+        print_usage(argv[0]);
+        return 2;
+      }
+    }
     else if (strcmp(argv[i], "--cycles-per-us") == 0 && i + 1 < argc)
     {
       char *end = NULL;
@@ -289,6 +450,12 @@ int main(int argc, char **argv)
     }
   }
 
+  if ((udp_host == NULL) != (udp_port == 0UL))
+  {
+    print_usage(argv[0]);
+    return 2;
+  }
+
   FILE *out = stdout;
   if (output_path)
   {
@@ -298,6 +465,16 @@ int main(int argc, char **argv)
       perror(output_path);
       return 1;
     }
+  }
+
+  EventOutput event_output = {0};
+  event_output.text_output = out;
+  event_output.socket = INVALID_UDP_SOCKET;
+  if (udp_host && open_udp(&event_output, udp_host, udp_port) != 0)
+  {
+    if (output_path)
+      fclose(out);
+    return 1;
   }
 
   int fd = -1;
@@ -310,17 +487,23 @@ int main(int argc, char **argv)
       perror(fixture);
       if (output_path)
         fclose(out);
+      close_udp(&event_output);
       return 1;
     }
   }
   else
   {
+#ifdef _WIN32
+    fd = open(device, O_RDONLY);
+#else
     fd = open(device, O_RDONLY | O_NOCTTY);
+#endif
     if (fd < 0)
     {
       perror(device);
       if (output_path)
         fclose(out);
+      close_udp(&event_output);
       return 1;
     }
     if (configure_serial(fd) != 0)
@@ -329,12 +512,15 @@ int main(int argc, char **argv)
       close(fd);
       if (output_path)
         fclose(out);
+      close_udp(&event_output);
       return 1;
     }
   }
 
   uint8_t buffer[4096];
   size_t buffered = 0;
+  int read_error = 0;
+  int output_error = 0;
 
   for (;;)
   {
@@ -345,12 +531,20 @@ int main(int argc, char **argv)
     if (n == 0)
     {
       if (fixture_file)
+      {
+        if (ferror(fixture_file))
+        {
+          fprintf(stderr, "Fixture read failed: %s\n", strerror(errno));
+          read_error = 1;
+        }
         break;
+      }
       continue;
     }
     if (n < 0)
     {
       fprintf(stderr, "Serial read failed: %s\n", strerror(errno));
+      read_error = 1;
       break;
     }
     buffered += (size_t)n;
@@ -388,7 +582,11 @@ int main(int argc, char **argv)
     if (buffered < frame_size)
       continue;
 
-    parse_frame(&c, buffer, frame_size, out, cycles_per_us);
+    if (parse_frame(&c, buffer, frame_size, &event_output, cycles_per_us) == -2)
+    {
+      output_error = 1;
+      break;
+    }
     memmove(buffer, buffer + frame_size, buffered - frame_size);
     buffered -= frame_size;
   }
@@ -404,5 +602,9 @@ int main(int argc, char **argv)
     close(fd);
   if (output_path)
     fclose(out);
-  return c.invalid_frame_count || c.crc_error_count ? 1 : 0;
+  close_udp(&event_output);
+  return read_error || output_error || c.invalid_frame_count ||
+                 c.crc_error_count
+             ? 1
+             : 0;
 }
