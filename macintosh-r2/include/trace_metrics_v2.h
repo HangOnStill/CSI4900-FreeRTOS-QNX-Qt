@@ -12,7 +12,8 @@
 #define M2_MAX_WINDOWS 100000
 typedef enum {
  M2_RELEASE, M2_SWITCH_IN, M2_SWITCH_OUT, M2_COMPLETE,
- M2_BLOCK, M2_UNBLOCK, M2_ISR_ENTER, M2_ISR_EXIT, M2_GAP
+ M2_BLOCK, M2_UNBLOCK, M2_ISR_ENTER, M2_ISR_EXIT, M2_GAP,
+ M2_CYCLE_BEGIN, M2_CYCLE_END
 } m2_event_type;
 typedef struct { uint64_t ts; m2_event_type type; int id; } m2_event;
 typedef struct {
@@ -32,10 +33,11 @@ typedef struct {
  uint64_t w_task[M2_MAX_TASKS], w_isr[M2_MAX_ISRS];
  uint64_t w_tasks, w_isrs, w_idle, w_unknown;
  uint64_t gaps, warnings;
- int started, w_gap, had_error;
+ int started, w_gap, had_error, switch_only;
  FILE *out;
 } m2_engine;
 void m2_init(m2_engine *m, FILE *out, uint64_t window_us);
+void m2_enable_live_switch_mode(m2_engine *m);
 int m2_config_task(m2_engine *m, int id);
 int m2_config_idle(m2_engine *m, int id);
 int m2_config_isr(m2_engine *m, int id, uint64_t budget_us);
