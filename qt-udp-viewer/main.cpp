@@ -341,7 +341,7 @@ private:
     if(!metricsOutput_)return;
     m2_event v{}; v.ts=event.timestampUs; v.id=event.id;
     if(event.name=="TRACE_LOSS" || event.name=="GAP") { v.type=M2_GAP; v.id=-1; }
-    else if(event.name=="TIMER_ISR") { ++legacyMarkers_; return; }
+    else if(event.name=="TIMER_ISR") { ++legacyMarkers_; v.type=M2_GAP; v.id=-1; }
     else if(m2_parse_type(event.name.toLatin1().constData(), &v.type)!=0) return;
     if(metrics_.started && (v.ts<metrics_.previous || v.ts-metrics_.previous>60000000ULL)) {
       resetMetrics(); ++clockResets_; }
@@ -358,11 +358,11 @@ private:
     for(int id=1;id<M2_MAX_TASKS;++id) if(id!=5 && (id<=4 || metrics_.tasks[id].cpu_us))
       tasks << QString("%1: %2 us").arg(taskName(id)).arg(metrics_.tasks[id].cpu_us);
     metricsLabel_->setText(QString("R2 observed CPU | busy lower bound %1% | unknown %2% | idle %3 us\n"
-      "TIM7 paired calls %4 | mean %5 us | max %6 us | incomplete/open %7 | gaps %8 | warnings %9\n%10%11")
+      "TIM7 paired calls %4 | mean %5 us | max %6 us | incomplete/open %7 | gaps %8 | warnings %9\n%10%11 | ISR CPU: %12 us")
       .arg(busy,0,'f',2).arg(unknown,0,'f',2).arg(metrics_.idle_total).arg(isr.calls)
       .arg(isr.calls?double(isr.inclusive_us)/double(isr.calls):0.0,0,'f',2)
       .arg(isr.max_us).arg(isr.incomplete+quint64(metrics_.depth)).arg(metrics_.gaps).arg(metrics_.warnings)
-      .arg(tasks.join(" | ")).arg(legacyMarkers_?" | Legacy ISR markers: duration unavailable":""));
+      .arg(tasks.join(" | ")).arg(legacyMarkers_?" | Legacy ISR markers: duration unavailable":"").arg(metrics_.isr_total));
   }
   void updateStatus()
   {
