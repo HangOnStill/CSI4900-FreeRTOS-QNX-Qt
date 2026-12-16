@@ -19,6 +19,12 @@
 #include <QWidget>
 
 #include <algorithm>
+#include <cstdio>
+#include <limits>
+#include <QStringList>
+extern "C" {
+#include "trace_metrics_v2.h"
+}
 
 namespace
 {
@@ -32,6 +38,9 @@ struct TraceEvent
   QString name;
   int id;
   QString source;
+  QString session;
+  quint64 sequence = 0;
+  bool sequenced = false;
 };
 
 struct TaskInterval
@@ -53,6 +62,8 @@ QString taskName(int id)
       return QStringLiteral("LoggerTask");
     case 4:
       return QStringLiteral("CommunicationTask");
+    case 5:
+      return QStringLiteral("IdleTask");
     default:
       return QStringLiteral("Task %1").arg(id);
   }
@@ -106,7 +117,7 @@ protected:
     {
       firstTimestamp = qMin(firstTimestamp, event.timestampUs);
       latestTimestamp = qMax(latestTimestamp, event.timestampUs);
-      if (event.name == QStringLiteral("GAP"))
+      if (event.name == QStringLiteral("GAP") || event.name == QStringLiteral("TRACE_LOSS"))
         ++gapCount;
       if ((event.name == QStringLiteral("SWITCH_IN") ||
            event.name == QStringLiteral("SWITCH_OUT")) &&
@@ -192,28 +203,20 @@ protected:
                      });
 
     QVector<TaskInterval> intervals;
-    QHash<int, quint64> activeTasks;
+    int activeTask = -1, isrDepth = 0;
+    quint64 previous = orderedEvents.first().timestampUs;
     for (const TraceEvent &event : orderedEvents)
     {
-      if (event.name == QStringLiteral("GAP"))
-      {
-        activeTasks.clear();
-      }
-      else if (event.name == QStringLiteral("SWITCH_IN"))
-      {
-        if (activeTasks.contains(event.id))
-          intervals.append({event.id, activeTasks.value(event.id), event.timestampUs});
-        activeTasks.insert(event.id, event.timestampUs);
-      }
-      else if (event.name == QStringLiteral("SWITCH_OUT") &&
-               activeTasks.contains(event.id))
-      {
-        intervals.append({event.id, activeTasks.value(event.id), event.timestampUs});
-        activeTasks.remove(event.id);
-      }
+      const bool gap = event.name == "GAP" || event.name == "TRACE_LOSS";
+      if (!gap && activeTask >= 0 && isrDepth == 0 && event.timestampUs > previous)
+        intervals.append({activeTask, previous, event.timestampUs});
+      if (gap) { activeTask = -1; isrDepth = 0; }
+      else if (event.name == "SWITCH_IN") activeTask = event.id;
+      else if (event.name == "SWITCH_OUT") activeTask = -1;
+      else if (event.name == "ISR_ENTER") ++isrDepth;
+      else if (event.name == "ISR_EXIT") { if (isrDepth > 0) --isrDepth; else activeTask = -1; }
+      previous = event.timestampUs;
     }
-    for (auto it = activeTasks.cbegin(); it != activeTasks.cend(); ++it)
-      intervals.append({it.key(), it.value(), latestTimestamp});
 
     for (const TaskInterval &interval : intervals)
     {
@@ -234,7 +237,7 @@ protected:
     painter.setBrush(QColor(190, 65, 65));
     for (const TraceEvent &event : orderedEvents)
     {
-      if (event.name == QStringLiteral("TIMER_ISR") &&
+      if ((event.name == QStringLiteral("TIMER_ISR") || event.name == "ISR_ENTER" || event.name == "ISR_EXIT") &&
           event.timestampUs >= rangeStart && event.timestampUs <= rangeEnd)
       {
         const int x = timeX(event.timestampUs);
@@ -290,6 +293,16 @@ public:
 
     auto *layout = new QVBoxLayout;
     layout->addWidget(description);
+    metricsLabel_ = new QLabel(this);
+    metricsLabel_->setWordWrap(true);
+    metricsLabel_->setTextFormat(Qt::PlainText);
+    layout->addWidget(metricsLabel_);
+#ifdef Q_OS_WIN
+    metricsOutput_ = std::fopen("NUL", "w");
+#else
+    metricsOutput_ = std::fopen("/dev/null", "w");
+#endif
+    resetMetrics();
     layout->addWidget(splitter);
 
     auto *central = new QWidget(this);
@@ -310,22 +323,66 @@ public:
     });
     updateStatus();
   }
+  ~TraceViewer() override { if(metricsOutput_) std::fclose(metricsOutput_); }
 
 private:
+  void resetMetrics()
+  {
+    if (!metricsOutput_) { metricsLabel_->setText("R2 output sink unavailable"); return; }
+    m2_init(&metrics_, metricsOutput_, 100000U);
+    m2_enable_live_switch_mode(&metrics_);
+    m2_config_idle(&metrics_, 5);
+    for(int id=1; id<M2_MAX_TASKS; ++id) if(id!=5) m2_config_task(&metrics_,id);
+    m2_config_isr(&metrics_,7,std::numeric_limits<quint64>::max());
+    legacyMarkers_=0;
+  }
+  void feedMetrics(const TraceEvent &event)
+  {
+    if(!metricsOutput_)return;
+    m2_event v{}; v.ts=event.timestampUs; v.id=event.id;
+    if(event.name=="TRACE_LOSS" || event.name=="GAP") { v.type=M2_GAP; v.id=-1; }
+    else if(event.name=="TIMER_ISR") { ++legacyMarkers_; return; }
+    else if(m2_parse_type(event.name.toLatin1().constData(), &v.type)!=0) return;
+    if(metrics_.started && (v.ts<metrics_.previous || v.ts-metrics_.previous>60000000ULL)) {
+      resetMetrics(); ++clockResets_; }
+    m2_feed(&metrics_, &v);
+  }
+  void updateMetrics()
+  {
+    if(!metricsOutput_)return;
+    const quint64 elapsed=metrics_.started?metrics_.previous-metrics_.first:0;
+    const auto &isr=metrics_.isrs[7];
+    const double busy=elapsed?100.0*double(metrics_.task_total+metrics_.isr_total)/double(elapsed):0.0;
+    const double unknown=elapsed?100.0*double(metrics_.unknown_total)/double(elapsed):0.0;
+    QStringList tasks;
+    for(int id=1;id<M2_MAX_TASKS;++id) if(id!=5 && (id<=4 || metrics_.tasks[id].cpu_us))
+      tasks << QString("%1: %2 us").arg(taskName(id)).arg(metrics_.tasks[id].cpu_us);
+    metricsLabel_->setText(QString("R2 observed CPU | busy lower bound %1% | unknown %2% | idle %3 us\n"
+      "TIM7 paired calls %4 | mean %5 us | max %6 us | incomplete/open %7 | gaps %8 | warnings %9\n%10%11")
+      .arg(busy,0,'f',2).arg(unknown,0,'f',2).arg(metrics_.idle_total).arg(isr.calls)
+      .arg(isr.calls?double(isr.inclusive_us)/double(isr.calls):0.0,0,'f',2)
+      .arg(isr.max_us).arg(isr.incomplete+quint64(metrics_.depth)).arg(metrics_.gaps).arg(metrics_.warnings)
+      .arg(tasks.join(" | ")).arg(legacyMarkers_?" | Legacy ISR markers: duration unavailable":""));
+  }
   void updateStatus()
   {
     statusBar()->showMessage(
-        QStringLiteral("Listening on UDP %1 | received: %2 | invalid: %3")
-            .arg(UdpPort)
-            .arg(receivedCount_)
-            .arg(invalidCount_));
+        QStringLiteral("UDP %1 | valid %2 | invalid %3 | missing at arrival %4 | late/duplicate %5 | clock resets %6 | %7")
+            .arg(UdpPort).arg(receivedCount_).arg(invalidCount_).arg(missingCount_).arg(lateCount_).arg(clockResets_)
+            .arg(session_.isEmpty()?"unsequenced / waiting":"sequenced"));
+    updateMetrics();
   }
 
   bool parseEvent(const QByteArray &datagram, TraceEvent *event) const
   {
     const QList<QByteArray> fields = datagram.trimmed().split(',');
-    if (fields.size() != 3)
+    if (fields.size() != 3 && fields.size() != 5)
       return false;
+    if(fields.size()==5) {
+      bool ok=false; event->sequence=fields[4].toULongLong(&ok);
+      if(!ok || event->sequence==0 || fields[3].isEmpty() || fields[3].size()>63)return false;
+      event->session=QString::fromLatin1(fields[3]); event->sequenced=true;
+    }
 
     bool timestampValid = false;
     const qulonglong timestamp = fields[0].toULongLong(&timestampValid);
@@ -338,10 +395,18 @@ private:
     if (!idValid)
       return false;
 
-    if (eventName == "SWITCH_IN" || eventName == "SWITCH_OUT")
+    if (eventName == "SWITCH_IN" || eventName == "SWITCH_OUT" || eventName == "CYCLE_BEGIN" || eventName == "CYCLE_END")
     {
       if (id < 1)
         return false;
+    }
+    else if (eventName == "ISR_ENTER" || eventName == "ISR_EXIT")
+    {
+      if (id != 7) return false;
+    }
+    else if (eventName == "TRACE_LOSS")
+    {
+      if (id < 1) return false;
     }
     else if (eventName == "TIMER_ISR")
     {
@@ -364,6 +429,45 @@ private:
     return true;
   }
 
+  void appendEvent(const TraceEvent &event)
+  {
+    events_.append(event);
+    if(events_.size()>MaximumEvents) events_.removeFirst();
+    feedMetrics(event);
+  }
+  void insertGap(quint64 timestamp)
+  {
+    TraceEvent gap{};gap.timestampUs=timestamp;gap.name="GAP";gap.id=-1;
+    appendEvent(gap);
+  }
+  bool acceptEvent(const TraceEvent &event)
+  {
+    if(event.sequenced)
+    {
+      if(event.session!=session_)
+      {
+        if(retiredSessions_.contains(event.session)) { ++lateCount_; return false; }
+        if(!session_.isEmpty()) retiredSessions_.insert(session_);
+        session_=event.session; lastSequence_=0; events_.clear(); table_->setRowCount(0); resetMetrics();
+      }
+      if(lastSequence_ && event.sequence<=lastSequence_) { ++lateCount_; return false; }
+      bool missing=lastSequence_ && event.sequence-lastSequence_>1;
+      if(missing) missingCount_+=event.sequence-lastSequence_-1;
+      lastSequence_=event.sequence;
+      if(!events_.isEmpty() && event.timestampUs<events_.last().timestampUs)
+      {
+        ++invalidCount_; insertGap(events_.last().timestampUs); return false;
+      }
+      if(missing) insertGap(event.timestampUs);
+    }
+    else
+    {
+      if(!session_.isEmpty()) { ++invalidCount_; return false; }
+      if(!events_.isEmpty() && event.timestampUs<events_.last().timestampUs)
+      { ++invalidCount_; insertGap(events_.last().timestampUs); return false; }
+    }
+    return true;
+  }
   void receivePendingDatagrams()
   {
     while (socket_->hasPendingDatagrams())
@@ -380,7 +484,8 @@ private:
       event.source = QStringLiteral("%1:%2")
                          .arg(datagram.senderAddress().toString())
                          .arg(datagram.senderPort());
-      events_.append(event);
+      if(!acceptEvent(event)) { taskTimeline_->setEvents(events_); updateStatus(); continue; }
+      appendEvent(event);
       if (events_.size() > MaximumEvents)
         events_.removeFirst();
 
@@ -391,9 +496,7 @@ private:
       table_->setItem(
           0, 2,
           new QTableWidgetItem(
-              event.name == QStringLiteral("TIMER_ISR")
-                  ? QStringLiteral("TIM7 timer")
-                  : event.id == -1 ? QStringLiteral("-") : taskName(event.id)));
+              (event.name == "TIMER_ISR" || event.name == "ISR_ENTER" || event.name == "ISR_EXIT") ? QStringLiteral("TIM7 timer") : event.name == "TRACE_LOSS" ? QString("Dropped total: %1").arg(event.id) : event.id == -1 ? QStringLiteral("-") : taskName(event.id)));
       table_->setItem(0, 3, new QTableWidgetItem(event.source));
 
       while (table_->rowCount() > MaximumEvents)
@@ -411,6 +514,12 @@ private:
   QVector<TraceEvent> events_;
   quint64 receivedCount_ = 0;
   quint64 invalidCount_ = 0;
+  quint64 missingCount_=0,lateCount_=0,lastSequence_=0,clockResets_=0,legacyMarkers_=0;
+  QString session_;
+  QSet<QString> retiredSessions_;
+  QLabel *metricsLabel_=nullptr;
+  FILE *metricsOutput_=nullptr;
+  m2_engine metrics_{};
 };
 
 int main(int argc, char *argv[])

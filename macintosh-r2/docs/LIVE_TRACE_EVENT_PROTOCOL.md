@@ -1,32 +1,12 @@
-# Live trace event additions
+# Live trace protocol v2 — integration candidate
+Base: 20120e9. Rebuild and deploy firmware, collector and Qt together; do not confuse this candidate with the prior hardware demo.
 
-The STM32 frame keeps the existing `A5 5A` framing, 13-byte event records, and
-CRC. Firmware now sends protocol version 2. The QNX collector continues to
-accept version 1 frames as well as version 2.
+UART keeps A5 5A sync, little-endian header, frame sequence (32-bit), 13-byte event records, and CRC-16/CCITT-FALSE. Firmware version is 2; collector accepts v1 and v2. Events: 1 SWITCH_IN, 2 SWITCH_OUT, 3 CYCLE_BEGIN, 4 CYCLE_END, 5 ISR_ENTER, 6 ISR_EXIT, 7 TRACE_LOSS. ISR ID 7 is TIM7; the legacy v1 type 8 TIMER_ISR/1 is an occurrence marker only. TIM7 counter 1000 Hz, period register 99, nominal 10 Hz. Entry/exit bracket HAL_TIM_IRQHandler, excluding outer exception entry/exit and including hook overhead; not a calibrated interrupt-latency measurement. Cycle markers bracket task work after scheduling, not releases or deadlines. No queue/mutex/semaphore expansion.
 
-| Wire type | Normalized event | Subject |
-| --- | --- | --- |
-| 1 | `SWITCH_IN` | Task ID |
-| 2 | `SWITCH_OUT` | Task ID |
-| 3 | `CYCLE_BEGIN` | Task ID |
-| 4 | `CYCLE_END` | Task ID |
-| 5 | `ISR_ENTER` | Interrupt ID (`7` is TIM7) |
-| 6 | `ISR_EXIT` | Interrupt ID (`7` is TIM7) |
-| 7 | `TRACE_LOSS` | Cumulative ring-buffer dropped-record count |
+All producers and consumer pop preserve PRIMASK; a pending cumulative overflow report is appended after older queued records on the next pop. Saturation at UINT32_MAX is possible. A source-loss marker invalidates timing continuity. UART sequence gaps and CRC errors produce monotonic GAP records at the last known timestamp. Fractional cycles are carried; an observed frame-sequence restart rebaselines cycles without inventing elapsed time. One wrap between consecutive records is supported; long silence or ambiguous firmware resets cannot be reconstructed.
 
-Each normalized event is forwarded as a UDP datagram in the existing
-`timestamp_us,EVENT,id` format. A collector-detected damaged frame or
-discontinuity is still represented by `GAP,-1`; a `TRACE_LOSS` event is
-specifically a firmware ring-buffer overflow report.
+Local CSV remains timestamp_us,EVENT,id. Default UDP is timestamp_us,EVENT,id,session,sequence (one newline-terminated ASCII datagram, sequence starts at 1). --udp-legacy sends the old three-field format, with no network-loss detection. Collector session uses wall time and process ID; ordinary collector restarts reset the sequence. Receiver treats first observed sequence as baseline; forward gaps are missing-at-arrival counts, late/duplicate arrivals are discarded (no retransmission). Last-datagram loss and losses before joining cannot be measured without a heartbeat/end marker; single trusted collector only. On GAP or TRACE_LOSS, R2 invalidates active task/ISR state. Unknown time is not idle.
 
-TIM7 is configured as a separate 10 Hz demonstration interrupt. It is not the
-1 kHz TIM6 HAL timebase or the FreeRTOS SysTick. Its handler records entry and
-exit without calling FreeRTOS APIs or sending UART data. The task cycle markers
-bracket the current periodic application tasks' GPIO-toggle work; they do not
-represent deadline releases, blocking reasons, or a full job execution model.
+R2 strict offline API remains default; --live accepts task switches and cycle markers without synthesizing job releases. Qt calls R2 for exclusive task, ISR, idle and unknown time; reports paired ISR mean/max and incomplete calls, gaps, warnings. No response time, deadline, jitter or synchronization claim from cycle markers. Idle uses FreeRTOS default name IDLE mapped to ID 5; confirm deployed firmware. UI retains 500 events and a maximum five-second timeline; statistics accumulate over current collector session. Long discontinuities reset R2 rather than manufacture timing. Hardware clock, throughput and live acceptance remain pending.
 
-The Qt timeline shows task scheduling intervals and interrupt entry/exit marks;
-cycle markers are available in the event table. Interrupt marks are not drawn as
-duration bars because this demonstration ISR is intentionally very short. A
-trace-loss record or collector `GAP` invalidates the continuity of the
-timeline.
+Build existing STM32IDE project (clean rebuild), macintosh-r2/build_qnx.cmd (QNX), qt-udp-viewer.pro (Qt Widgets/Network). Run collector with --device /dev/ser2 --cycles-per-us 16 --output decoded_events.csv --udp-host <PC IPv4> --udp-port 5005; verify actual clock. Offline candidate replay: trace_metrics_v2 --live fixtures/live_config.csv decoded_events.csv 100000. Existing PowerShell receiver prints either datagram format.
