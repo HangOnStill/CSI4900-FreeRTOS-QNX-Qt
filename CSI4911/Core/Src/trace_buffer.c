@@ -11,10 +11,33 @@ static volatile uint32_t traceHead;
 static volatile uint32_t traceTail;
 static volatile uint32_t traceSequence;
 static volatile uint32_t traceOverflowCount;
+static uint32_t reportedOverflow;
 
-static uint32_t Trace_GetTimestamp(void)
+/* Preserve caller interrupt mask: task hooks and TIM7 share a ring. */
+static uint32_t trace_lock(void)
 {
-  return DWT->CYCCNT;
+  uint32_t saved = __get_PRIMASK();
+  __disable_irq();
+  __DMB();
+  return saved;
+}
+static void trace_unlock(uint32_t saved)
+{
+  __DMB();
+  __set_PRIMASK(saved);
+}
+
+static void record_locked(uint8_t type, uint32_t objectId, uint32_t parameter)
+{
+  uint32_t head = traceHead;
+  TraceEvent *event = &traceBuffer[head];
+  event->timestamp = DWT->CYCCNT;
+  event->sequence = traceSequence++;
+  event->objectId = objectId;
+  event->parameter = parameter;
+  event->type = type;
+  __DMB();
+  traceHead = (head + 1U) % TRACE_BUFFER_CAPACITY;
 }
 
 static uint32_t Trace_GetTaskId(void)
@@ -34,24 +57,14 @@ static uint32_t Trace_GetTaskId(void)
 
 static void Trace_Record(uint8_t type, uint32_t objectId, uint32_t parameter)
 {
-  uint32_t head = traceHead;
-  uint32_t nextHead = (head + 1U) % TRACE_BUFFER_CAPACITY;
-  TraceEvent *event;
-
-  if (nextHead == traceTail)
+  uint32_t saved = trace_lock();
+  if ((traceHead + 1U) % TRACE_BUFFER_CAPACITY == traceTail)
   {
-    traceOverflowCount++;
-    return;
+    if (traceOverflowCount != UINT32_MAX) traceOverflowCount++;
   }
-
-  event = &traceBuffer[head];
-  event->timestamp = Trace_GetTimestamp();
-  event->sequence = traceSequence++;
-  event->objectId = objectId;
-  event->parameter = parameter;
-  event->type = type;
-  __DMB();
-  traceHead = nextHead;
+  else
+    record_locked(type, objectId, parameter);
+  trace_unlock(saved);
 }
 
 void Trace_Init(void)
@@ -63,26 +76,28 @@ void Trace_Init(void)
   traceTail = 0U;
   traceSequence = 0U;
   traceOverflowCount = 0U;
+  reportedOverflow = 0U;
 }
 
 bool TraceBuffer_Pop(TraceEvent *event)
 {
-  uint32_t tail;
-
-  if (event == NULL)
-  {
-    return false;
-  }
-
-  tail = traceTail;
+  if (event == NULL) return false;
+  uint32_t saved = trace_lock();
+  uint32_t tail = traceTail;
   if (tail == traceHead)
   {
+    trace_unlock(saved);
     return false;
   }
-
-  __DMB();
   *event = traceBuffer[tail];
   traceTail = (tail + 1U) % TRACE_BUFFER_CAPACITY;
+  /* Append cumulative loss after older queued events, using the freed slot. */
+  if (reportedOverflow != traceOverflowCount)
+  {
+    record_locked(TRACE_EVENT_LOSS, traceOverflowCount, 0U);
+    reportedOverflow = traceOverflowCount;
+  }
+  trace_unlock(saved);
   return true;
 }
 
@@ -116,7 +131,19 @@ void Trace_OnTaskSwitchedOut(void)
                (uint32_t)uxTaskPriorityGet(NULL));
 }
 
-void Trace_OnTimerInterrupt(void)
+void Trace_OnTimerInterruptEnter(void)
 {
-  Trace_Record(TRACE_EVENT_TIMER_INTERRUPT, TRACE_TIMER_INTERRUPT_ID, 0U);
+  Trace_Record(TRACE_EVENT_ISR_ENTER, TRACE_TIMER_INTERRUPT_ID, 0U);
+}
+void Trace_OnTimerInterruptExit(void)
+{
+  Trace_Record(TRACE_EVENT_ISR_EXIT, TRACE_TIMER_INTERRUPT_ID, 0U);
+}
+void Trace_OnCycleBegin(void)
+{
+  Trace_Record(TRACE_EVENT_CYCLE_BEGIN, Trace_GetTaskId(), 0U);
+}
+void Trace_OnCycleEnd(void)
+{
+  Trace_Record(TRACE_EVENT_CYCLE_END, Trace_GetTaskId(), 0U);
 }

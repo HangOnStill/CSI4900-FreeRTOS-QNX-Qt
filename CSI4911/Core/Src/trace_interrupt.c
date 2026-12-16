@@ -21,7 +21,7 @@ HAL_StatusTypeDef TraceInterrupt_Init(void)
   htim7.Instance = TIM7;
   htim7.Init.Prescaler = (timerClockHz / 1000U) - 1U;
   htim7.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim7.Init.Period = 999U;
+  htim7.Init.Period = 99U; /* 1000 Hz / 100 = 10 Hz */
   htim7.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim7.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
 
@@ -33,7 +33,9 @@ HAL_StatusTypeDef TraceInterrupt_Init(void)
 
 void TraceInterrupt_IRQHandler(void)
 {
+  Trace_OnTimerInterruptEnter();
   HAL_TIM_IRQHandler(&htim7);
+  Trace_OnTimerInterruptExit();
 }
 
 void HAL_TIM_Base_MspInit(TIM_HandleTypeDef *htim)

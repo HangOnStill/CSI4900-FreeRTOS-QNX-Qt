@@ -106,7 +106,9 @@ static void RunPeriodicTask(volatile uint32_t *releaseCount,
   {
     nextRelease += period;
     (*releaseCount)++;
+    Trace_OnCycleBegin();
     HAL_GPIO_TogglePin(gpioPort, gpioPin);
+    Trace_OnCycleEnd();
     osDelayUntil(nextRelease);
   }
 }
@@ -154,7 +156,9 @@ void StartTask_Communication(void *argument)
     debugTraceOverflow = TraceBuffer_GetOverflowCount();
     debugTransportErrors = TraceTransport_GetErrorCount();
     debugTransmittedBytes = TraceTransport_GetTransmittedByteCount();
+    Trace_OnCycleBegin();
     TraceTransport_SendPending();
+    Trace_OnCycleEnd();
     osDelayUntil(nextRelease);
   }
 }
