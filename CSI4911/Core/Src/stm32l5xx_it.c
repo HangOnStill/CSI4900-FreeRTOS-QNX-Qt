@@ -176,6 +176,11 @@ void TIM6_IRQHandler(void)
 
 /* USER CODE BEGIN 1 */
 
+void TIM2_IRQHandler(void)
+{
+  TraceInterrupt2_IRQHandler();
+}
+
 void TIM7_IRQHandler(void)
 {
   TraceInterrupt_IRQHandler();

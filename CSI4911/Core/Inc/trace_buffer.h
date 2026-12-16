@@ -4,6 +4,15 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* C0: no trace; C1: task trace; C2: task/ISR/mutex, local drain;
+ * C3: full trace and UART. Build all configurations from clean sources. */
+#ifndef CSI4900_TRACE_PROFILE
+#define CSI4900_TRACE_PROFILE 3
+#endif
+#if CSI4900_TRACE_PROFILE < 0 || CSI4900_TRACE_PROFILE > 3
+#error Invalid CSI4900_TRACE_PROFILE
+#endif
+
 typedef enum
 {
   TRACE_EVENT_TASK_SWITCH_IN = 1U,
@@ -12,7 +21,14 @@ typedef enum
   TRACE_EVENT_CYCLE_END = 4U,
   TRACE_EVENT_ISR_ENTER = 5U,
   TRACE_EVENT_ISR_EXIT = 6U,
-  TRACE_EVENT_LOSS = 7U
+  TRACE_EVENT_LOSS = 7U,
+  /* type 8 remains reserved for legacy TIMER_ISR */
+  TRACE_EVENT_RELEASE = 9U,
+  TRACE_EVENT_COMPLETE = 10U,
+  TRACE_EVENT_BLOCK = 11U,
+  TRACE_EVENT_UNBLOCK = 12U,
+  TRACE_EVENT_MUTEX_TAKE = 13U,
+  TRACE_EVENT_MUTEX_GIVE = 14U
 } TraceEventType;
 
 enum
@@ -39,5 +55,14 @@ void Trace_OnTimerInterruptEnter(void);
 void Trace_OnTimerInterruptExit(void);
 void Trace_OnCycleBegin(void);
 void Trace_OnCycleEnd(void);
+void Trace_OnTaskReady(const char *name);
+void Trace_OnPeriodicDelay(void);
+void Trace_OnWorkDelay(void);
+void Trace_RegisterMutex(void *mutex);
+void Trace_OnMutexBlock(void *mutex);
+void Trace_OnMutexTake(void *mutex);
+void Trace_OnMutexGive(void *mutex);
+void Trace_OnIsrEnter(uint32_t id);
+void Trace_OnIsrExit(uint32_t id);
 
 #endif

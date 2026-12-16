@@ -13,12 +13,19 @@
 typedef enum {
  M2_RELEASE, M2_SWITCH_IN, M2_SWITCH_OUT, M2_COMPLETE,
  M2_BLOCK, M2_UNBLOCK, M2_ISR_ENTER, M2_ISR_EXIT, M2_GAP,
- M2_CYCLE_BEGIN, M2_CYCLE_END
+ M2_CYCLE_BEGIN, M2_CYCLE_END, M2_MUTEX_TAKE, M2_MUTEX_GIVE
 } m2_event_type;
 typedef struct { uint64_t ts; m2_event_type type; int id; } m2_event;
 typedef struct {
  int configured, active, blocked;
  uint64_t cpu_us;
+ /* Live job metrics require an explicit release; switch/cycle alone is insufficient. */
+ uint64_t period_us,deadline_us,jitter_bound_us;
+ uint64_t release_us,last_release_us,job_cpu_us,block_start_us,job_block_us;
+ uint64_t jobs,total_response_us,total_job_cpu_us,total_block_us,max_response_us;
+ uint64_t jitter_samples,total_jitter_us,max_jitter_us,deadline_misses,jitter_warnings,invalid_jobs;
+ uint64_t mutex_takes,mutex_gives,runnable_switchouts;
+ int job_open,block_open,has_release,deadline_reported;
 } m2_task;
 typedef struct {
  int configured;
@@ -38,7 +45,9 @@ typedef struct {
 } m2_engine;
 void m2_init(m2_engine *m, FILE *out, uint64_t window_us);
 void m2_enable_live_switch_mode(m2_engine *m);
+void m2_config_live_defaults(m2_engine *m);
 int m2_config_task(m2_engine *m, int id);
+int m2_config_job(m2_engine *m,int id,uint64_t period,uint64_t deadline,uint64_t jitter);
 int m2_config_idle(m2_engine *m, int id);
 int m2_config_isr(m2_engine *m, int id, uint64_t budget_us);
 int m2_feed(m2_engine *m, const m2_event *ev);

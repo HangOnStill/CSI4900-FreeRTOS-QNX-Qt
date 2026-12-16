@@ -1,7 +1,9 @@
-# Live mode does not infer job releases or deadlines.
-TASK,1,100000,100000,0,0
-TASK,2,250000,250000,0,0
-TASK,3,500000,500000,0,0
-TASK,4,10000,10000,0,0
+# Explicit releases only; declared relative deadline equals nominal period.
+# Jitter warning threshold 2000 us (configurable engineering example).
+TASK,1,100000,100000,2000,0
+TASK,2,250000,250000,2000,0
+TASK,3,500000,500000,2000,0
+TASK,4,10000,10000,2000,0
 IDLE,5
 ISR,7,18446744073709551615
+ISR,2,18446744073709551615

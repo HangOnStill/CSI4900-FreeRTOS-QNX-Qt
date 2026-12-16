@@ -1,12 +1,46 @@
-# Live trace protocol v2 — integration candidate
-Base: 20120e9. Rebuild and deploy firmware, collector and Qt together; do not confuse this candidate with the prior hardware demo.
+# Live trace protocol v2 — final source integration
 
-UART keeps A5 5A sync, little-endian header, frame sequence (32-bit), 13-byte event records, and CRC-16/CCITT-FALSE. Firmware version is 2; collector accepts v1 and v2. Events: 1 SWITCH_IN, 2 SWITCH_OUT, 3 CYCLE_BEGIN, 4 CYCLE_END, 5 ISR_ENTER, 6 ISR_EXIT, 7 TRACE_LOSS. ISR ID 7 is TIM7; the legacy v1 type 8 TIMER_ISR/1 is an occurrence marker only. TIM7 counter 1000 Hz, period register 99, nominal 10 Hz. Entry/exit bracket HAL_TIM_IRQHandler, excluding outer exception entry/exit and including hook overhead; not a calibrated interrupt-latency measurement. Cycle markers bracket task work after scheduling, not releases or deadlines. No queue/mutex/semaphore expansion.
+## Source and serial records
 
-All producers and consumer pop preserve PRIMASK; a pending cumulative overflow report is appended after older queued records on the next pop. Saturation at UINT32_MAX is possible. A source-loss marker invalidates timing continuity. UART sequence gaps and CRC errors produce monotonic GAP records at the last known timestamp. Fractional cycles are carried; an observed frame-sequence restart rebaselines cycles without inventing elapsed time. One wrap between consecutive records is supported; long silence or ambiguous firmware resets cannot be reconstructed.
+NUCLEO-L552ZE-Q runs four periodic FreeRTOS application tasks. STM32 UART TX goes to Raspberry Pi 4B/QNX RX with common ground and 3.3 V logic. Verify board pin mappings before connecting; do not wire while powered. QNX forwards to PC/Qt via Ethernet/UDP.
 
-Local CSV remains timestamp_us,EVENT,id. Default UDP is timestamp_us,EVENT,id,session,sequence (one newline-terminated ASCII datagram, sequence starts at 1). --udp-legacy sends the old three-field format, with no network-loss detection. Collector session uses wall time and process ID; ordinary collector restarts reset the sequence. Receiver treats first observed sequence as baseline; forward gaps are missing-at-arrival counts, late/duplicate arrivals are discarded (no retransmission). Last-datagram loss and losses before joining cannot be measured without a heartbeat/end marker; single trusted collector only. On GAP or TRACE_LOSS, R2 invalidates active task/ISR state. Unknown time is not idle.
+A5 5A sync, little-endian header, uint32 frame sequence, 13-byte event records, CRC-16/CCITT-FALSE. The collector accepts v1 and v2; v2 is required for paired ISR timing and lifecycle records. Event numbers:
 
-R2 strict offline API remains default; --live accepts task switches and cycle markers without synthesizing job releases. Qt calls R2 for exclusive task, ISR, idle and unknown time; reports paired ISR mean/max and incomplete calls, gaps, warnings. No response time, deadline, jitter or synchronization claim from cycle markers. Idle uses FreeRTOS default name IDLE mapped to ID 5; confirm deployed firmware. UI retains 500 events and a maximum five-second timeline; statistics accumulate over current collector session. Long discontinuities reset R2 rather than manufacture timing. Hardware clock, throughput and live acceptance remain pending.
+| Type | Meaning |
+|---:|---|
+| 1, 2 | SWITCH_IN, SWITCH_OUT |
+| 3, 4 | CYCLE_BEGIN, CYCLE_END |
+| 5, 6 | ISR_ENTER, ISR_EXIT |
+| 7 | TRACE_LOSS (cumulative source drop count) |
+| 8 | legacy TIMER_ISR (occurrence only) |
+| 9, 10 | RELEASE, COMPLETE |
+| 11, 12 | BLOCK, UNBLOCK |
+| 13, 14 | MUTEX_TAKE, MUTEX_GIVE |
 
-Build existing STM32IDE project (clean rebuild), macintosh-r2/build_qnx.cmd (QNX), qt-udp-viewer.pro (Qt Widgets/Network). Run collector with --device /dev/ser2 --cycles-per-us 16 --output decoded_events.csv --udp-host <PC IPv4> --udp-port 5005; verify actual clock. Offline candidate replay: trace_metrics_v2 --live fixtures/live_config.csv decoded_events.csv 100000. Existing PowerShell receiver prints either datagram format.
+IDs: Sensor=1, Control=2, Logger=3, Communication=4, IDLE=5. ISR IDs 7 (TIM7, 10 Hz nominal) and 2 (TIM2, 5 Hz nominal). Verify frequencies and IDs on the actual target. ISR entry/exit bracket the HAL handler; outer architectural exception entry/exit are excluded and instrumentation overhead is included. TIM6 HAL tick is intentionally not traced as a third ISR. Nominal task periods: 100, 250, 500, 10 ms respectively.
+
+Job RELEASE is generated on initial readiness or readiness after the instrumented periodic delay; if no delay occurs, the explicit application cycle-start fallback records immediate self-release. CYCLE_END is an explicit application-work completion marker; it produces job metrics only when a valid RELEASE is present. COMPLETE is also accepted. BLOCK/UNBLOCK bracket instrumented waiting/delay and readiness; MUTEX_TAKE/GIVE are filtered to the registered demonstration mutex. Parameter 1 identifies the shared mutex; parameter 0 denotes work delay. The normalized three-field schema intentionally reports task identity rather than arbitrary mutex identity. No semaphore or queue-event expansion is claimed. Runnable switch-outs are counted separately from blocking and completion; they are not proof of involuntary preemption in arbitrary applications.
+
+All producers and consumer pop preserve PRIMASK. The cumulative overflow marker is inserted when a slot becomes available; saturation at UINT32_MAX is possible. Frame sequence gaps, corrupt frames, source-loss markers and network gaps invalidate continuity. Carry fractional DWT cycles; one counter wrap between observations is supported. Ambiguous resets and long discontinuities do not justify fabricated elapsed time.
+
+## Collector and display
+
+Local CSV: timestamp_us,EVENT,id. Default event UDP: timestamp_us,EVENT,id,session,sequence. The session ID changes on collector restart; sequence starts at one. Receiver establishes the initial baseline and rejects late/duplicate arrivals. A forward gap is missing-at-arrival, not a permanent packet-loss proof. No retransmission. A final lost datagram cannot always be inferred from event packets alone.
+
+Native QNX collector now runs the same R2 engine as the PC. Native collection emits optional local diagnostics through --metrics-output and sends source snapshots with normal sequenced UDP. Fixture replay opts in with --metrics-output or --udp-metrics. Snapshots do not consume event sequence numbers:
+
+- M2,session,last_event_sequence,elapsed_us,task_us,isr_us,idle_us,unknown_us,warnings,deadline_misses
+- M2_TASK,session,last_event_sequence,task_id,jobs,total_job_cpu_us,total_response_us,total_block_us,max_jitter_us,deadline_misses,invalid_jobs
+
+Periodic snapshots and a final snapshot on orderly termination are best effort; they do not establish reliable delivery. Qt maintains receiver-side analysis separately from source snapshots. It has bounded recent event history (500 events), two ISR lanes, mutex/wait markers, warning markers, batched refresh, pause, zoom, clear, CSV recording and time-paced CSV replay. Legacy three-field mode cannot detect network sequence gaps; the old marker cannot establish ISR duration.
+
+R2 --live reports exclusive CPU accounting (task, ISR, idle, unknown), matched ISR duration, and explicit lifecycle-based job CPU time, response, blocking and release-interval jitter. Nominal relative deadlines equal configured periods; default jitter warning threshold 2 ms is an engineering configuration, not an independently certified target bound. Deadline warnings occur on the first observed event beyond a valid release plus its deadline, not necessarily at the exact deadline instant. Unknown/GAP intervals invalidate active jobs/ISR state. Strict offline R2 behavior is preserved. Source and receiver clocks are not synchronized by this protocol; Qt's receiver-to-widget-update timing is a local segment, not STM32-to-screen latency.
+
+## Build and acceptance
+
+- Clean STM32 project or portable helper: macintosh-r2/tools/build_arm_profiles.py.
+- QNX: macintosh-r2/build_qnx.cmd using configured QNX SDP. Qt: qt-udp-viewer.pro with Qt Widgets/Network.
+- Firmware default baud 115200; CSI4900_TRACE_UART_BAUD can select a faster supported setting. QNX --baud must match. Confirm target support and sustainable throughput rather than assume it; 115200 may saturate with expanded instrumentation.
+- Example native run (replace PC address, verify cycles/us and baud): uart_collector_v1 --device /dev/ser2 --cycles-per-us 16 --baud 115200 --output decoded_events.csv --metrics-output r2_metrics.txt --udp-host PC_IPV4 --udp-port 5005 --duration-sec 1800
+- Host fixtures: build_host.cmd (Windows), then python -m unittest discover -s tests -v; trace_metrics_v2 --live fixtures/live_config.csv decoded_events.csv 100000.
+- See FINAL_SCOPE_AND_ACCEPTANCE.md for scope, evidence and target measurements still required. Do not conflate the older working physical path with an acceptance run of these updated sources.

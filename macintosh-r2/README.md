@@ -11,3 +11,7 @@ R2 strict offline tests remain separate. Run trace_metrics_v2 --live fixtures/li
 Historical evidence from the previous development stage: 22/22 local Pi UART loopback bytes, 12/12 R1 QNX smoke checks, 11/11 provisional UDP reception and 25 host regressions plus nine synthetic anomaly checks were documented before this branch. Xavier reported a hardware-to-Qt demonstration in December; these are not tests of this candidate. New host fixture tests are included; execution, STM32/Qt builds and QNX native acceptance remain to be recorded.
 
 Project scope: no additional mutex/semaphore/queue instrumentation, priority-inheritance experiments, independent timer comparison or offline Qt statistics requirement. See docs/INTEGRATION_STATUS.md for historical context.
+
+
+## Final source integration (2026-12-16)
+The final scope, protocol, verified host/ARM results and target-only acceptance steps are recorded in [FINAL_SCOPE_AND_ACCEPTANCE.md](docs/FINAL_SCOPE_AND_ACCEPTANCE.md) and [LIVE_TRACE_EVENT_PROTOCOL.md](docs/LIVE_TRACE_EVENT_PROTOCOL.md). The host suite now has 40 passing tests. The historical handoff below/above should not be read as the current protocol specification.

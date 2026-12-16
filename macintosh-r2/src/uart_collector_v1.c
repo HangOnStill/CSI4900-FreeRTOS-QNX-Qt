@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include <time.h>
 #include <limits.h>
+#include "trace_metrics_v2.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -72,6 +73,11 @@ typedef struct
   uint64_t last_timestamp;
   uint64_t udp_sequence;
   char session[64];
+  m2_engine metrics;
+  FILE *metrics_log;
+  int metrics_enabled,udp_metrics;
+  uint64_t metric_sent_us;
+  int metric_sent;
 } EventOutput;
 
 static uint16_t read_u16(const uint8_t *p)
@@ -138,6 +144,53 @@ static int map_object(Collector *c, uint32_t object_hash)
   return -1;
 }
 
+/* Metric snapshots have their own record prefix and refer to the latest
+ * event sequence. They do not consume event sequence numbers. */
+static int send_snapshot(EventOutput *out,const char *packet,size_t length)
+{
+#ifdef _WIN32
+  int n=sendto(out->socket,packet,(int)length,0,(const struct sockaddr *)&out->address,(int)sizeof(out->address));
+  return n==SOCKET_ERROR || (size_t)n!=length?-1:0;
+#else
+  ssize_t n=sendto(out->socket,packet,length,0,(const struct sockaddr *)&out->address,(socklen_t)sizeof(out->address));
+  return n<0 || (size_t)n!=length?-1:0;
+#endif
+}
+static int feed_metrics(EventOutput *out,uint64_t timestamp,const char *name,int id)
+{
+  if(!out->metrics_enabled)return 0;
+  m2_event event={0};event.ts=timestamp;event.id=id;
+  if(strcmp(name,"GAP")==0 || strcmp(name,"TRACE_LOSS")==0 || strcmp(name,"TIMER_ISR")==0){
+    event.type=M2_GAP;event.id=-1;
+  }else if(m2_parse_type(name,&event.type)!=0)return 0;
+  if(out->metrics.started && (timestamp<out->metrics.previous ||
+                             timestamp-out->metrics.previous>60000000ULL)){
+    fprintf(out->metrics_log,"M2_CLOCK_DISCONTINUITY,ts_us=%" PRIu64 "\n",timestamp);
+    m2_init(&out->metrics,out->metrics_log,100000U);
+    m2_config_live_defaults(&out->metrics);out->metric_sent=0;
+  }
+  /* Invalid transitions are reported by the engine; keep the collector running. */
+  (void)m2_feed(&out->metrics,&event);
+  return fflush(out->metrics_log)!=0 || ferror(out->metrics_log)?-1:0;
+}
+static void publish_metrics(EventOutput *out)
+{
+  m2_engine *m=&out->metrics;
+  if(!out->udp_metrics || !out->metrics_enabled || !m->started)return;
+  if(out->metric_sent && m->previous-out->metric_sent_us<250000U)return;
+  out->metric_sent=1;out->metric_sent_us=m->previous;
+  char b[512];uint64_t misses=0;
+  for(int id=1;id<=4;id++)misses+=m->tasks[id].deadline_misses;
+  int n=snprintf(b,sizeof(b),"M2,%s,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 "\n",
+    out->session,out->udp_sequence,m->previous-m->first,m->task_total,m->isr_total,m->idle_total,m->unknown_total,m->warnings,misses);
+  if(n>0 && (size_t)n<sizeof(b)) (void)send_snapshot(out,b,(size_t)n);
+  for(int id=1;id<=4;id++){
+    m2_task *t=&m->tasks[id];
+    n=snprintf(b,sizeof(b),"M2_TASK,%s,%" PRIu64 ",%d,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 "\n",
+      out->session,out->udp_sequence,id,t->jobs,t->total_job_cpu_us,t->total_response_us,t->total_block_us,t->max_jitter_us,t->deadline_misses,t->invalid_jobs);
+    if(n>0 && (size_t)n<sizeof(b)) (void)send_snapshot(out,b,(size_t)n);
+  }
+}
 static int emit_line(EventOutput *out, const char *line, size_t length)
 {
 #ifdef _WIN32
@@ -192,6 +245,7 @@ static int emit_line(EventOutput *out, const char *line, size_t length)
             (int)sent, (unsigned int)length);
     return -1;
   }
+  publish_metrics(out);
   return 0;
 }
 
@@ -200,6 +254,7 @@ static int emit_gap(EventOutput *out)
   char line[UDP_LINE_BUFFER_SIZE];
   int n = snprintf(line, sizeof(line), "%" PRIu64 ",GAP,-1\n", out->last_timestamp);
   if (n < 0 || (size_t)n >= sizeof(line)) return -1;
+  if(feed_metrics(out,out->last_timestamp,"GAP",-1)!=0)return -1;
   return emit_line(out, line, (size_t)n);
 }
 
@@ -215,6 +270,7 @@ static int emit_event(EventOutput *out, uint64_t timestamp_us,
     fprintf(stderr, "Normalized event line exceeded its buffer\n");
     return -1;
   }
+  if(feed_metrics(out,timestamp_us,event_name,id)!=0)return -1;
   return emit_line(out, line, (size_t)length);
 }
 
@@ -319,9 +375,16 @@ static int parse_frame(Collector *c, const uint8_t *frame, size_t size,
       }
       else if (emit_gap(out) != 0) return -2;
     }
-    else if (frame[2] == 2U && (type == 5U || type == 6U) && object_hash == 7U)
+    else if (frame[2] == 2U && type >= 9U && type <= 14U)
     {
-      if (emit_event(out, timestamp_us, type == 5U ? "ISR_ENTER" : "ISR_EXIT", 7) != 0) return -2;
+      static const char *names[]={"RELEASE","COMPLETE","BLOCK","UNBLOCK","MUTEX_TAKE","MUTEX_GIVE"};
+      int id=map_object(c,object_hash);
+      if(id>0){if(emit_event(out,timestamp_us,names[type-9U],id)!=0)return -2;}
+      else if(emit_gap(out)!=0)return -2;
+    }
+    else if (frame[2] == 2U && (type == 5U || type == 6U) && (object_hash == 7U || object_hash == 2U))
+    {
+      if (emit_event(out, timestamp_us, type == 5U ? "ISR_ENTER" : "ISR_EXIT", (int)object_hash) != 0) return -2;
     }
     else if (frame[2] == 2U && type == 7U)
     {
@@ -341,25 +404,35 @@ static int parse_frame(Collector *c, const uint8_t *frame, size_t size,
   return 0;
 }
 
-static int configure_serial(int fd)
+static int configure_serial(int fd,unsigned long baud)
 {
 #ifdef _WIN32
-  (void)fd;
+  (void)fd;(void)baud;
   return -1;
 #else
   struct termios settings;
   if (tcgetattr(fd, &settings) != 0)
     return -1;
   cfmakeraw(&settings);
-  cfsetispeed(&settings, B115200);
-  cfsetospeed(&settings, B115200);
+  speed_t speed;
+  switch(baud){
+    case 115200UL:speed=B115200;break;
+#ifdef B230400
+    case 230400UL:speed=B230400;break;
+#endif
+#ifdef B460800
+    case 460800UL:speed=B460800;break;
+#endif
+    default:errno=EINVAL;return -1;
+  }
+  if(cfsetispeed(&settings,speed)!=0 || cfsetospeed(&settings,speed)!=0)return -1;
   settings.c_cflag |= CLOCAL | CREAD;
   settings.c_cflag &= ~CSTOPB;
   settings.c_cflag &= ~PARENB;
   settings.c_cflag &= ~CSIZE;
   settings.c_cflag |= CS8;
-  settings.c_cc[VMIN] = 1;
-  settings.c_cc[VTIME] = 0;
+  settings.c_cc[VMIN] = 0;
+  settings.c_cc[VTIME] = 1; /* poll every 100 ms even on an idle line */
   if (tcsetattr(fd, TCSANOW, &settings) != 0)
     return -1;
   tcflush(fd, TCIFLUSH);
@@ -379,12 +452,23 @@ static int read_source(int fd, uint8_t *buffer, size_t size)
   return (int)n;
 }
 
+static uint64_t monotonic_ms(void)
+{
+#ifdef _WIN32
+  return GetTickCount64();
+#else
+  struct timespec t;
+  if(clock_gettime(CLOCK_MONOTONIC,&t)!=0)return 0;
+  return (uint64_t)t.tv_sec*1000U+(uint64_t)t.tv_nsec/1000000U;
+#endif
+}
 static void print_usage(const char *program)
 {
   fprintf(stderr,
           "Usage: %s [--device /dev/ser2 | --fixture file]\n"
           "          [--output file] [--cycles-per-us 16]\n"
-          "          [--udp-host IPv4 --udp-port PORT] [--udp-legacy]\n",
+          "          [--udp-host IPv4 --udp-port PORT] [--udp-legacy]\n"
+          "          [--baud 115200|230400|460800] [--metrics-output FILE] [--udp-metrics] [--duration-sec N]\n",
           program);
 }
 
@@ -448,6 +532,10 @@ int main(int argc, char **argv)
   const char *fixture = NULL;
   const char *output_path = NULL;
   const char *udp_host = NULL;
+  const char *metrics_path = NULL;
+  unsigned long baud = 115200UL;
+  unsigned long duration_sec=0;
+  int udp_metrics=0;
   unsigned long udp_port = 0UL;
   int udp_legacy = 0;
   uint32_t cycles_per_us = 16U;
@@ -465,6 +553,19 @@ int main(int argc, char **argv)
       output_path = argv[++i];
     else if (strcmp(argv[i], "--udp-host") == 0 && i + 1 < argc)
       udp_host = argv[++i];
+    else if (strcmp(argv[i], "--metrics-output") == 0 && i + 1 < argc)
+      metrics_path=argv[++i];
+    else if (strcmp(argv[i], "--udp-metrics") == 0)
+      udp_metrics=1;
+    else if(strcmp(argv[i],"--duration-sec")==0 && i+1<argc){
+      char *end=NULL;errno=0;duration_sec=strtoul(argv[++i],&end,10);
+      if(errno || !end || *end || !duration_sec || duration_sec>86400UL)return 2;
+    }
+    else if (strcmp(argv[i], "--baud") == 0 && i+1<argc)
+    {
+      char *end=NULL;baud=strtoul(argv[++i],&end,10);
+      if(!end || *end || (baud!=115200UL && baud!=230400UL && baud!=460800UL))return 2;
+    }
     else if (strcmp(argv[i], "--udp-legacy") == 0)
       udp_legacy = 1;
     else if (strcmp(argv[i], "--udp-port") == 0 && i + 1 < argc)
@@ -497,7 +598,8 @@ int main(int argc, char **argv)
     }
   }
 
-  if ((udp_host == NULL) != (udp_port == 0UL))
+  if ((fixture && duration_sec) || (udp_host == NULL) != (udp_port == 0UL) || (udp_metrics && (!udp_host || udp_legacy)) ||
+      (metrics_path && output_path && strcmp(metrics_path,output_path)==0))
   {
     print_usage(argv[0]);
     return 2;
@@ -567,9 +669,9 @@ int main(int argc, char **argv)
       close_udp(&event_output);
       return 1;
     }
-    if (configure_serial(fd) != 0)
+    if (configure_serial(fd,baud) != 0)
     {
-      fprintf(stderr, "Failed to configure %s at 115200 8N1\n", device);
+      fprintf(stderr, "Failed to configure %s at %lu 8N1\n", device,baud);
       close(fd);
       if (output_path)
         fclose(out);
@@ -578,13 +680,36 @@ int main(int argc, char **argv)
     }
   }
 
+  /* Native collection computes R2 on QNX; replay can opt in without changing
+   * the legacy three-field fixture output contract. */
+  event_output.metrics_enabled=!fixture || metrics_path || udp_metrics;
+  event_output.udp_metrics=event_output.udp_enabled && !udp_legacy && (!fixture || udp_metrics);
+  if(event_output.metrics_enabled){
+#ifdef _WIN32
+    const char *sink="NUL";
+#else
+    const char *sink="/dev/null";
+#endif
+    event_output.metrics_log=fopen(metrics_path?metrics_path:sink,"w");
+    if(!event_output.metrics_log){
+      perror(metrics_path?metrics_path:sink);
+      if(fixture_file)fclose(fixture_file);else close(fd);
+      if(output_path)fclose(out);
+      close_udp(&event_output);
+      return 1;
+    }
+    m2_init(&event_output.metrics,event_output.metrics_log,100000U);
+    m2_config_live_defaults(&event_output.metrics);
+  }
   uint8_t buffer[4096];
   size_t buffered = 0;
   int read_error = 0;
   int output_error = 0;
 
+  const uint64_t wall_start=monotonic_ms();
   for (;;)
   {
+    if(duration_sec && monotonic_ms()-wall_start >= (uint64_t)duration_sec*1000U)break;
     size_t available = sizeof(buffer) - buffered;
     int n = fixture_file
                 ? (int)fread(buffer + buffered, 1, available, fixture_file)
@@ -644,11 +769,18 @@ int main(int argc, char **argv)
     if (output_error) break;
   }
 
+  fprintf(stderr,"wall_elapsed_ms=%" PRIu64 ",source_elapsed_us=%" PRIu64 "\n",monotonic_ms()-wall_start,c.timestamp_us);
   fprintf(stderr,
           "frames=%d crc_errors=%d frame_gaps=%d invalid_frames=%d\n",
           c.frame_count, c.crc_error_count, c.frame_gap_count,
           c.invalid_frame_count);
 
+  if(event_output.metrics_enabled){
+    event_output.metric_sent=0;
+    publish_metrics(&event_output);
+    (void)m2_finish(&event_output.metrics);
+    if(fclose(event_output.metrics_log)!=0)output_error=1;
+  }
   if (fixture_file)
     fclose(fixture_file);
   else

@@ -11,7 +11,10 @@
 #define TRACE_FRAME_BUFFER_SIZE (2U + 1U + 2U + 4U + 1U + \
                                 (TRACE_MAX_EVENTS_PER_FRAME * TRACE_EVENT_WIRE_SIZE) + 2U)
 #define TRACE_UART_TIMEOUT_MS 20U
-#define TRACE_UART_BAUD_RATE 115200U
+#ifndef CSI4900_TRACE_UART_BAUD
+#define CSI4900_TRACE_UART_BAUD 115200U
+#endif
+#define TRACE_UART_BAUD_RATE CSI4900_TRACE_UART_BAUD
 
 static uint32_t traceFrameSequence;
 static uint32_t traceTransportErrorCount;
@@ -82,7 +85,7 @@ void TraceTransport_Init(void)
   traceTransmittedByteCount = 0U;
 }
 
-void TraceTransport_SendPending(void)
+static int TraceTransport_SendFrame(void)
 {
   TraceEvent event;
   uint8_t eventCount = 0U;
@@ -105,7 +108,7 @@ void TraceTransport_SendPending(void)
 
   if (eventCount == 0U)
   {
-    return;
+    return 0;
   }
 
   traceFrame[0] = TRACE_FRAME_SYNC_0;
@@ -128,15 +131,31 @@ void TraceTransport_SendPending(void)
       if ((HAL_GetTick() - start) >= TRACE_UART_TIMEOUT_MS)
       {
         traceTransportErrorCount++;
-        return;
+        return -1;
       }
     }
 
     USART2->TDR = traceFrame[index];
     traceTransmittedByteCount++;
   }
+  return 1;
 }
-
+volatile uint32_t debugTraceLocalDrainCount;
+void TraceTransport_SendPending(void)
+{
+  if(CSI4900_TRACE_PROFILE<3){
+    TraceEvent event;
+    if(CSI4900_TRACE_PROFILE>0)
+      for(unsigned i=0;i<128U && TraceBuffer_Pop(&event);i++)debugTraceLocalDrainCount++;
+    return;
+  }
+  /* One frame at 115200; two at 230400; four at 460800.
+   * Faster settings must be supported by QNX and measured on target. */
+  unsigned limit=TRACE_UART_BAUD_RATE/115200U;
+  if(!limit)limit=1U;
+  if(limit>4U)limit=4U;
+  for(unsigned i=0;i<limit;i++)if(TraceTransport_SendFrame()<=0)break;
+}
 uint32_t TraceTransport_GetErrorCount(void)
 {
   return traceTransportErrorCount;

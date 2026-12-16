@@ -19,7 +19,7 @@ static int configure(m2_engine *m,const char *path){
    int id; uint64_t a,b,c,d; char kind[32]; char extra;
    if(sscanf(line,"TASK,%d,%" SCNu64 ",%" SCNu64 ",%" SCNu64
         ",%" SCNu64 " %c",&id,&a,&b,&c,&d,&extra)==5) {
-     if(m2_config_task(m,id))fail++;
+     if(m->switch_only ? m2_config_job(m,id,a,b,c) : m2_config_task(m,id))fail++;
    }else if(sscanf(line,"ISR,%d,%" SCNu64 " %c",&id,&a,&extra)==2) {
      if(m2_config_isr(m,id,a))fail++;
    }else if(sscanf(line,"IDLE,%d %c",&id,&extra)==1) {
@@ -44,7 +44,7 @@ static int feed_events(m2_engine *m,const char *path){
    if(n==2 && strcmp(name,"GAP")==0){id=-1;}
    else if(n!=3){fprintf(stderr,"R2 invalid event line %d: %s\n",row,line);fail++;continue;}
    if(m->switch_only && strcmp(name,"TRACE_LOSS")==0){ev.type=M2_GAP;id=-1;}
-   else if(m->switch_only && strcmp(name,"TIMER_ISR")==0){continue;}
+   else if(m->switch_only && strcmp(name,"TIMER_ISR")==0){ev.type=M2_GAP;id=-1;}
    else if(m2_parse_type(name,&ev.type)!=0){fprintf(stderr,"R2 unknown event %s\n",name);fail++;continue;}
    ev.id=id;
    if(m2_feed(m,&ev)!=0)fail++;

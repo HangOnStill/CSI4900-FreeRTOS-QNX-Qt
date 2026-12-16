@@ -20,6 +20,11 @@ int m2_config_task(m2_engine *m, int id) {
  m->tasks[id].configured=1;
  return 0;
 }
+int m2_config_job(m2_engine *m,int id,uint64_t period,uint64_t deadline,uint64_t jitter) {
+ if(!period||!deadline||m2_config_task(m,id)!=0)return -1;
+ m->tasks[id].period_us=period;m->tasks[id].deadline_us=deadline;m->tasks[id].jitter_bound_us=jitter;
+ return 0;
+}
 int m2_config_idle(m2_engine *m, int id) {
  if(m2_config_task(m,id)!=0||m->idle_id>=0)return -1;
  m->idle_id=id;return 0;
@@ -28,10 +33,18 @@ int m2_config_isr(m2_engine *m, int id, uint64_t budget) {
  if(id<0||id>=M2_MAX_ISRS||budget==0)return -1;
  m->isrs[id].configured=1;m->isrs[id].budget_us=budget;return 0;
 }
+void m2_config_live_defaults(m2_engine *m) {
+ static const uint64_t periods[]={100000,250000,500000,10000};
+ m2_enable_live_switch_mode(m);
+ m2_config_idle(m,5);
+ for(int id=1;id<M2_MAX_TASKS;id++)if(id!=5)m2_config_task(m,id);
+ for(int i=0;i<4;i++)m2_config_job(m,i+1,periods[i],periods[i],2000);
+ m2_config_isr(m,2,UINT64_MAX);m2_config_isr(m,7,UINT64_MAX);
+}
 int m2_parse_type(const char *name,m2_event_type *type) {
  static const char *names[]={"RELEASE","SWITCH_IN","SWITCH_OUT","COMPLETE","BLOCK",
-                              "UNBLOCK","ISR_ENTER","ISR_EXIT","GAP","CYCLE_BEGIN","CYCLE_END"};
- for(int i=0;i<11;i++)if(strcmp(name,names[i])==0){*type=(m2_event_type)i;return 0;}
+                              "UNBLOCK","ISR_ENTER","ISR_EXIT","GAP","CYCLE_BEGIN","CYCLE_END","MUTEX_TAKE","MUTEX_GIVE"};
+ for(int i=0;i<13;i++)if(strcmp(name,names[i])==0){*type=(m2_event_type)i;return 0;}
  return -1;
 }
 static int emit_window(m2_engine *m, uint64_t end) {
@@ -85,6 +98,7 @@ static int advance(m2_engine *m,uint64_t ts,int gap_before) {
       int id=m->running;
       m->w_tasks+=dt;m->task_total+=dt;
       m->w_task[id]+=dt;m->tasks[id].cpu_us+=dt;
+      if(m->switch_only && m->tasks[id].job_open)m->tasks[id].job_cpu_us+=dt;
    }else {
       m->w_unknown+=dt;m->unknown_total+=dt;
    }
@@ -98,20 +112,43 @@ static int advance(m2_engine *m,uint64_t ts,int gap_before) {
  m->previous=ts;
  return 0;
 }
+static void invalidate_live_jobs(m2_engine *m) {
+ if(!m->switch_only)return;
+ for(int i=0;i<M2_MAX_TASKS;i++){
+   m2_task *t=&m->tasks[i];if(t->job_open)++t->invalid_jobs;
+   t->job_open=t->block_open=t->has_release=t->deadline_reported=0;
+ }
+}
+static void live_warn(m2_engine *m,const char *code,int id,uint64_t ts,uint64_t value,uint64_t limit) {
+ ++m->warnings;
+ fprintf(m->out,"M2_WARN,code=%s,id=%d,ts_us=%" PRIu64 ",measured_us=%" PRIu64 ",limit_us=%" PRIu64 "\n",code,id,ts,value,limit);
+}
+static void check_deadlines(m2_engine *m,uint64_t ts) {
+ if(!m->switch_only)return;
+ for(int i=0;i<M2_MAX_TASKS;i++){
+   m2_task *t=&m->tasks[i];
+   if(t->job_open && t->deadline_us && !t->deadline_reported && ts-t->release_us>t->deadline_us){
+     t->deadline_reported=1;++t->deadline_misses;
+     live_warn(m,"DEADLINE_MISS",i,ts,ts-t->release_us,t->deadline_us);
+   }
+ }
+}
 static void invalid_state(m2_engine *m,const char *reason,int id,uint64_t ts){
  warning(m,reason,id,ts);
+ invalidate_live_jobs(m);
  m->running=-1;
  for(int i=0;i<M2_MAX_TASKS;i++){m->tasks[i].active=0;m->tasks[i].blocked=0;}
  for(int i=0;i<m->depth;i++)m->isrs[m->stack[i].id].incomplete++;
  m->depth=0;
 }
 int m2_feed(m2_engine *m,const m2_event *ev) {
- if(!ev||ev->type<M2_RELEASE||ev->type>M2_CYCLE_END)return -1;
+ if(!ev||ev->type<M2_RELEASE||ev->type>M2_MUTEX_GIVE)return -1;
  if(!m->switch_only && ev->type>M2_GAP)return -1;
  if(advance(m,ev->ts,ev->type==M2_GAP)!=0)return -1;
  int id=ev->id;
  if(ev->type==M2_GAP){
    ++m->gaps; m->w_gap=1;
+   invalidate_live_jobs(m);
    m->running=-1;
    for(int i=0;i<M2_MAX_TASKS;i++){m->tasks[i].active=0;m->tasks[i].blocked=0;}
    for(int i=0;i<m->depth;i++)m->isrs[m->stack[i].id].incomplete++;
@@ -119,6 +156,7 @@ int m2_feed(m2_engine *m,const m2_event *ev) {
    fprintf(m->out,"M2_GAP,ts_us=%" PRIu64 ",quality=INVALIDATE_ALL_ACTIVE\n",ev->ts);
    return 0;
  }
+ check_deadlines(m,ev->ts);
  if(ev->type==M2_ISR_ENTER){
    if(id<0||id>=M2_MAX_ISRS||!m->isrs[id].configured||m->depth>=M2_MAX_DEPTH){
      invalid_state(m,"INVALID_ISR_ENTER",id,ev->ts);return -1;
@@ -150,6 +188,41 @@ int m2_feed(m2_engine *m,const m2_event *ev) {
    invalid_state(m,"UNKNOWN_TASK",id,ev->ts);return -1;
  }
  m2_task *t=&m->tasks[id];
+ if(m->switch_only) {
+   /* Job markers supplement, but do not replace, the scheduler state. */
+   switch(ev->type) {
+   case M2_RELEASE:
+     if(id==m->idle_id)return 0;
+     if(t->job_open){++t->invalid_jobs;live_warn(m,"OVERLAPPING_RELEASE",id,ev->ts,0,0);}
+     if(t->has_release && t->period_us){
+       uint64_t interval=ev->ts-t->last_release_us;
+       uint64_t j=interval>t->period_us?interval-t->period_us:t->period_us-interval;
+       ++t->jitter_samples;t->total_jitter_us+=j;if(j>t->max_jitter_us)t->max_jitter_us=j;
+       if(t->jitter_bound_us && j>t->jitter_bound_us){++t->jitter_warnings;live_warn(m,"RELEASE_JITTER",id,ev->ts,j,t->jitter_bound_us);}
+     }
+     t->job_open=1;t->has_release=1;t->block_open=0;t->deadline_reported=0;
+     t->release_us=t->last_release_us=ev->ts;t->job_cpu_us=t->job_block_us=0;return 0;
+   case M2_BLOCK:
+     if(t->job_open && !t->block_open){t->block_open=1;t->block_start_us=ev->ts;}return 0;
+   case M2_UNBLOCK:
+     if(t->job_open && t->block_open){t->job_block_us+=ev->ts-t->block_start_us;t->block_open=0;}return 0;
+   case M2_CYCLE_END: case M2_COMPLETE:
+     if(!t->job_open)return 0; /* old v2 markers do not establish a release */
+     if(t->block_open){++t->invalid_jobs;t->job_open=t->block_open=0;return 0;}
+     {
+       uint64_t response=ev->ts-t->release_us;
+       ++t->jobs;t->total_response_us+=response;t->total_job_cpu_us+=t->job_cpu_us;
+       t->total_block_us+=t->job_block_us;if(response>t->max_response_us)t->max_response_us=response;
+       fprintf(m->out,"M2_JOB,id=%d,release_us=%" PRIu64 ",end_us=%" PRIu64 ",response_us=%" PRIu64 ",cpu_us=%" PRIu64 ",blocked_us=%" PRIu64 "\n",id,t->release_us,ev->ts,response,t->job_cpu_us,t->job_block_us);
+       t->job_open=0;
+     }
+     return 0;
+   case M2_CYCLE_BEGIN:return 0;
+   case M2_MUTEX_TAKE:++t->mutex_takes;return 0;
+   case M2_MUTEX_GIVE:++t->mutex_gives;return 0;
+   default:break;
+   }
+ }
  if(ev->type==M2_CYCLE_BEGIN||ev->type==M2_CYCLE_END)return 0;
  switch(ev->type) {
  case M2_RELEASE:
@@ -167,6 +240,7 @@ int m2_feed(m2_engine *m,const m2_event *ev) {
    if(m->depth||m->running!=id){
      invalid_state(m,"INVALID_SWITCH_OUT",id,ev->ts);return -1;
    }
+   if(m->switch_only && t->job_open && !t->block_open)++t->runnable_switchouts;
    m->running=-1;break;
  case M2_BLOCK:
    if(m->depth||id==m->idle_id||!t->active||t->blocked){
@@ -197,6 +271,10 @@ int m2_finish(m2_engine *m){
    warning(m,"UNCLOSED_ISR",m->stack[i].id,m->previous);
  }
  for(int id=0;id<M2_MAX_TASKS;id++)if(m->tasks[id].configured){
+   if(m->switch_only && m->tasks[id].period_us) {
+     m2_task *t=&m->tasks[id];
+     fprintf(m->out,"M2_JOB_SUMMARY,id=%d,jobs=%" PRIu64 ",response_us=%" PRIu64 ",cpu_us=%" PRIu64 ",blocked_us=%" PRIu64 ",max_response_us=%" PRIu64 ",deadline_misses=%" PRIu64 ",jitter_samples=%" PRIu64 ",max_jitter_us=%" PRIu64 ",invalid=%" PRIu64 ",open=%d,mutex_takes=%" PRIu64 ",mutex_gives=%" PRIu64 ",runnable_switchouts=%" PRIu64 "\n",id,t->jobs,t->total_response_us,t->total_job_cpu_us,t->total_block_us,t->max_response_us,t->deadline_misses,t->jitter_samples,t->max_jitter_us,t->invalid_jobs,t->job_open,t->mutex_takes,t->mutex_gives,t->runnable_switchouts);
+   }
    fprintf(m->out,"M2_TASK_SUMMARY,id=%d,exclusive_us=%" PRIu64
     ",role=%s\n",id,id==m->idle_id?m->idle_total:m->tasks[id].cpu_us,
        id==m->idle_id?"IDLE":"TASK");

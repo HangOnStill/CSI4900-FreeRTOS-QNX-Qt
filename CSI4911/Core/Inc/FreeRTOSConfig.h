@@ -167,8 +167,19 @@ header file. */
 /* USER CODE BEGIN Defines */
 /* Section where parameter definitions can be added (for instance, to override default ones in FreeRTOS.h) */
 #include "trace_buffer.h"
+#if CSI4900_TRACE_PROFILE > 0
 #define traceTASK_SWITCHED_IN()  Trace_OnTaskSwitchedIn()
 #define traceTASK_SWITCHED_OUT() Trace_OnTaskSwitchedOut()
+/* Only the four application tasks and the registered demo mutex are tracked. */
+#define traceMOVED_TASK_TO_READY_STATE(pxTCB) Trace_OnTaskReady((pxTCB)->pcTaskName)
+#define traceTASK_DELAY_UNTIL(xTimeToWake) Trace_OnPeriodicDelay()
+#define traceTASK_DELAY() Trace_OnWorkDelay()
+#if CSI4900_TRACE_PROFILE >= 2
+#define traceBLOCKING_ON_QUEUE_RECEIVE(pxQueue) Trace_OnMutexBlock((void *)(pxQueue))
+#define traceQUEUE_RECEIVE(pxQueue) Trace_OnMutexTake((void *)(pxQueue))
+#define traceQUEUE_SEND(pxQueue) Trace_OnMutexGive((void *)(pxQueue))
+#endif
+#endif
 /* USER CODE END Defines */
 
 #endif /* FREERTOS_CONFIG_H */

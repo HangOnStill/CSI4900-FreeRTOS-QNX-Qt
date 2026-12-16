@@ -5,5 +5,6 @@
 
 HAL_StatusTypeDef TraceInterrupt_Init(void);
 void TraceInterrupt_IRQHandler(void);
+void TraceInterrupt2_IRQHandler(void);
 
 #endif
