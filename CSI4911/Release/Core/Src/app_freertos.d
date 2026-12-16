@@ -40,7 +40,8 @@ Core/Src/app_freertos.o: ../Core/Src/app_freertos.c \
  ../Drivers/STM32L5xx_HAL_Driver/Inc/stm32l5xx_hal_pwr_ex.h \
  ../Drivers/STM32L5xx_HAL_Driver/Inc/stm32l5xx_hal_tim.h \
  ../Drivers/STM32L5xx_HAL_Driver/Inc/stm32l5xx_hal_tim_ex.h \
- ../Core/Inc/trace_buffer.h ../Core/Inc/trace_transport.h \
+ ../Core/Inc/trace_buffer.h ../Core/Inc/trace_interrupt.h \
+ ../Core/Inc/trace_transport.h \
  ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os.h \
  ../Drivers/CMSIS/RTOS2/Include/cmsis_os2.h
 ../Middlewares/Third_Party/FreeRTOS/Source/include/FreeRTOS.h:
@@ -87,6 +88,7 @@ Core/Src/app_freertos.o: ../Core/Src/app_freertos.c \
 ../Drivers/STM32L5xx_HAL_Driver/Inc/stm32l5xx_hal_tim.h:
 ../Drivers/STM32L5xx_HAL_Driver/Inc/stm32l5xx_hal_tim_ex.h:
 ../Core/Inc/trace_buffer.h:
+../Core/Inc/trace_interrupt.h:
 ../Core/Inc/trace_transport.h:
 ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os.h:
 ../Drivers/CMSIS/RTOS2/Include/cmsis_os2.h:

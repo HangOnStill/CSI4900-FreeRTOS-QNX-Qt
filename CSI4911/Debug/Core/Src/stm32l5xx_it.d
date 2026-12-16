@@ -29,7 +29,7 @@ Core/Src/stm32l5xx_it.o: ../Core/Src/stm32l5xx_it.c ../Core/Inc/main.h \
  ../Drivers/STM32L5xx_HAL_Driver/Inc/stm32l5xx_hal_pwr_ex.h \
  ../Drivers/STM32L5xx_HAL_Driver/Inc/stm32l5xx_hal_tim.h \
  ../Drivers/STM32L5xx_HAL_Driver/Inc/stm32l5xx_hal_tim_ex.h \
- ../Core/Inc/stm32l5xx_it.h
+ ../Core/Inc/stm32l5xx_it.h ../Core/Inc/trace_interrupt.h
 ../Core/Inc/main.h:
 ../Drivers/STM32L5xx_HAL_Driver/Inc/stm32l5xx_hal.h:
 ../Core/Inc/stm32l5xx_hal_conf.h:
@@ -62,3 +62,4 @@ Core/Src/stm32l5xx_it.o: ../Core/Src/stm32l5xx_it.c ../Core/Inc/main.h \
 ../Drivers/STM32L5xx_HAL_Driver/Inc/stm32l5xx_hal_tim.h:
 ../Drivers/STM32L5xx_HAL_Driver/Inc/stm32l5xx_hal_tim_ex.h:
 ../Core/Inc/stm32l5xx_it.h:
+../Core/Inc/trace_interrupt.h:

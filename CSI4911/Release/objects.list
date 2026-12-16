@@ -7,6 +7,7 @@
 "./Core/Src/sysmem.o"
 "./Core/Src/system_stm32l5xx.o"
 "./Core/Src/trace_buffer.o"
+"./Core/Src/trace_interrupt.o"
 "./Core/Src/trace_transport.o"
 "./Core/Startup/startup_stm32l552zetxq.o"
 "./Drivers/STM32L5xx_HAL_Driver/Src/stm32l5xx_hal.o"

@@ -32,7 +32,7 @@ static uint32_t Trace_GetTaskId(void)
   return hash;
 }
 
-static void Trace_Record(uint8_t type)
+static void Trace_Record(uint8_t type, uint32_t objectId, uint32_t parameter)
 {
   uint32_t head = traceHead;
   uint32_t nextHead = (head + 1U) % TRACE_BUFFER_CAPACITY;
@@ -47,8 +47,8 @@ static void Trace_Record(uint8_t type)
   event = &traceBuffer[head];
   event->timestamp = Trace_GetTimestamp();
   event->sequence = traceSequence++;
-  event->objectId = Trace_GetTaskId();
-  event->parameter = (uint32_t)uxTaskPriorityGet(NULL);
+  event->objectId = objectId;
+  event->parameter = parameter;
   event->type = type;
   __DMB();
   traceHead = nextHead;
@@ -106,10 +106,17 @@ uint32_t TraceBuffer_GetCount(void)
 
 void Trace_OnTaskSwitchedIn(void)
 {
-  Trace_Record(TRACE_EVENT_TASK_SWITCH_IN);
+  Trace_Record(TRACE_EVENT_TASK_SWITCH_IN, Trace_GetTaskId(),
+               (uint32_t)uxTaskPriorityGet(NULL));
 }
 
 void Trace_OnTaskSwitchedOut(void)
 {
-  Trace_Record(TRACE_EVENT_TASK_SWITCH_OUT);
+  Trace_Record(TRACE_EVENT_TASK_SWITCH_OUT, Trace_GetTaskId(),
+               (uint32_t)uxTaskPriorityGet(NULL));
+}
+
+void Trace_OnTimerInterrupt(void)
+{
+  Trace_Record(TRACE_EVENT_TIMER_INTERRUPT, TRACE_TIMER_INTERRUPT_ID, 0U);
 }

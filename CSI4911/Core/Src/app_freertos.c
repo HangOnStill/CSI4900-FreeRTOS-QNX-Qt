@@ -22,6 +22,7 @@
 #include "task.h"
 #include "main.h"
 #include "trace_buffer.h"
+#include "trace_interrupt.h"
 #include "trace_transport.h"
 
 /* Private includes ----------------------------------------------------------*/
@@ -114,6 +115,8 @@ static void RunPeriodicTask(volatile uint32_t *releaseCount,
 void MX_FREERTOS_Init(void) {
   Trace_Init();
   TraceTransport_Init();
+  if (TraceInterrupt_Init() != HAL_OK)
+    Error_Handler();
   osThreadNew(StartTask_Sensor, NULL, &sensorTask_attributes);
   osThreadNew(StartTask_Control, NULL, &controlTask_attributes);
   osThreadNew(StartTask_Logger, NULL, &loggerTask_attributes);

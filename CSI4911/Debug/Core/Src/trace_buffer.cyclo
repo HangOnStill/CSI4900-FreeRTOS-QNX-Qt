@@ -6,4 +6,5 @@
 ../Core/Src/trace_buffer.c:89:10:TraceBuffer_GetOverflowCount	1
 ../Core/Src/trace_buffer.c:94:10:TraceBuffer_GetCount	2
 ../Core/Src/trace_buffer.c:107:6:Trace_OnTaskSwitchedIn	1
-../Core/Src/trace_buffer.c:112:6:Trace_OnTaskSwitchedOut	1
+../Core/Src/trace_buffer.c:113:6:Trace_OnTaskSwitchedOut	1
+../Core/Src/trace_buffer.c:119:6:Trace_OnTimerInterrupt	1

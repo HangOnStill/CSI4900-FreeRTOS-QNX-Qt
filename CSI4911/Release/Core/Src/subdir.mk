@@ -14,6 +14,7 @@ C_SRCS += \
 ../Core/Src/sysmem.c \
 ../Core/Src/system_stm32l5xx.c \
 ../Core/Src/trace_buffer.c \
+../Core/Src/trace_interrupt.c \
 ../Core/Src/trace_transport.c 
 
 OBJS += \
@@ -26,6 +27,7 @@ OBJS += \
 ./Core/Src/sysmem.o \
 ./Core/Src/system_stm32l5xx.o \
 ./Core/Src/trace_buffer.o \
+./Core/Src/trace_interrupt.o \
 ./Core/Src/trace_transport.o 
 
 C_DEPS += \
@@ -38,6 +40,7 @@ C_DEPS += \
 ./Core/Src/sysmem.d \
 ./Core/Src/system_stm32l5xx.d \
 ./Core/Src/trace_buffer.d \
+./Core/Src/trace_interrupt.d \
 ./Core/Src/trace_transport.d 
 
 
@@ -48,7 +51,7 @@ Core/Src/%.o Core/Src/%.su Core/Src/%.cyclo: ../Core/Src/%.c Core/Src/subdir.mk
 clean: clean-Core-2f-Src
 
 clean-Core-2f-Src:
-	-$(RM) ./Core/Src/app_freertos.cyclo ./Core/Src/app_freertos.d ./Core/Src/app_freertos.o ./Core/Src/app_freertos.su ./Core/Src/main.cyclo ./Core/Src/main.d ./Core/Src/main.o ./Core/Src/main.su ./Core/Src/stm32l5xx_hal_msp.cyclo ./Core/Src/stm32l5xx_hal_msp.d ./Core/Src/stm32l5xx_hal_msp.o ./Core/Src/stm32l5xx_hal_msp.su ./Core/Src/stm32l5xx_hal_timebase_tim.cyclo ./Core/Src/stm32l5xx_hal_timebase_tim.d ./Core/Src/stm32l5xx_hal_timebase_tim.o ./Core/Src/stm32l5xx_hal_timebase_tim.su ./Core/Src/stm32l5xx_it.cyclo ./Core/Src/stm32l5xx_it.d ./Core/Src/stm32l5xx_it.o ./Core/Src/stm32l5xx_it.su ./Core/Src/syscalls.cyclo ./Core/Src/syscalls.d ./Core/Src/syscalls.o ./Core/Src/syscalls.su ./Core/Src/sysmem.cyclo ./Core/Src/sysmem.d ./Core/Src/sysmem.o ./Core/Src/sysmem.su ./Core/Src/system_stm32l5xx.cyclo ./Core/Src/system_stm32l5xx.d ./Core/Src/system_stm32l5xx.o ./Core/Src/system_stm32l5xx.su ./Core/Src/trace_buffer.cyclo ./Core/Src/trace_buffer.d ./Core/Src/trace_buffer.o ./Core/Src/trace_buffer.su ./Core/Src/trace_transport.cyclo ./Core/Src/trace_transport.d ./Core/Src/trace_transport.o ./Core/Src/trace_transport.su
+	-$(RM) ./Core/Src/app_freertos.cyclo ./Core/Src/app_freertos.d ./Core/Src/app_freertos.o ./Core/Src/app_freertos.su ./Core/Src/main.cyclo ./Core/Src/main.d ./Core/Src/main.o ./Core/Src/main.su ./Core/Src/stm32l5xx_hal_msp.cyclo ./Core/Src/stm32l5xx_hal_msp.d ./Core/Src/stm32l5xx_hal_msp.o ./Core/Src/stm32l5xx_hal_msp.su ./Core/Src/stm32l5xx_hal_timebase_tim.cyclo ./Core/Src/stm32l5xx_hal_timebase_tim.d ./Core/Src/stm32l5xx_hal_timebase_tim.o ./Core/Src/stm32l5xx_hal_timebase_tim.su ./Core/Src/stm32l5xx_it.cyclo ./Core/Src/stm32l5xx_it.d ./Core/Src/stm32l5xx_it.o ./Core/Src/stm32l5xx_it.su ./Core/Src/syscalls.cyclo ./Core/Src/syscalls.d ./Core/Src/syscalls.o ./Core/Src/syscalls.su ./Core/Src/sysmem.cyclo ./Core/Src/sysmem.d ./Core/Src/sysmem.o ./Core/Src/sysmem.su ./Core/Src/system_stm32l5xx.cyclo ./Core/Src/system_stm32l5xx.d ./Core/Src/system_stm32l5xx.o ./Core/Src/system_stm32l5xx.su ./Core/Src/trace_buffer.cyclo ./Core/Src/trace_buffer.d ./Core/Src/trace_buffer.o ./Core/Src/trace_buffer.su ./Core/Src/trace_interrupt.cyclo ./Core/Src/trace_interrupt.d ./Core/Src/trace_interrupt.o ./Core/Src/trace_interrupt.su ./Core/Src/trace_transport.cyclo ./Core/Src/trace_transport.d ./Core/Src/trace_transport.o ./Core/Src/trace_transport.su
 
 .PHONY: clean-Core-2f-Src
 

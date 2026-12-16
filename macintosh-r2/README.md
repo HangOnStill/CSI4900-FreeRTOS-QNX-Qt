@@ -17,8 +17,9 @@ On Linux/macOS with a C compiler: `sh build_host.sh` followed by `python3 -m uni
 
 ## STM32 v1 UART collector
 
-The standalone collector decodes the current 13-byte v1 task-switch records,
-validates frame CRC and frame-sequence continuity, and writes normalized
+The standalone collector decodes the current 13-byte v1 trace records,
+including task switches and the periodic TIM7 interrupt marker. It validates
+frame CRC and frame-sequence continuity and writes normalized
 `timestamp_us,EVENT,id` lines for `metrics_cli_v2`:
 
 ```sh
@@ -44,7 +45,7 @@ newline-terminated ASCII UDP datagram (while still printing it locally):
 
 Replace the example host with the Windows PC's current Ethernet IPv4 address.
 Each datagram contains one existing `timestamp_us,EVENT,id` record, such as
-`1200,SWITCH_IN,1`. The same UDP options can be used with `--fixture` for a
+`1200,SWITCH_IN,1` or `1000000,TIMER_ISR,1`. The same UDP options can be used with `--fixture` for a
 host-side forwarding test. UDP has no delivery guarantee; this step verifies
 basic forwarding and does not provide Qt integration or packet acknowledgments.
 
@@ -64,7 +65,7 @@ target.
 
 Input: **validated, timestamp-ordered normalized microsecond events**, with explicit GAP on missing/corrupt frame or source overflow. Supported tokens: RELEASE, SWITCH_IN, SWITCH_OUT, COMPLETE, BLOCK, UNBLOCK, ISR_ENTER, ISR_EXIT, GAP. The optional `IDLE,<id>` configuration describes an observed idle actor. Unknown CPU time is never fabricated as idle. ISR inclusive durations and exclusive execution time differ under nesting. CPU/task/ISR/idle/unknown exclusive time sums to each window length.
 
-The source-derived November 15 STM32 v1 protocol contains only task switch events, so R2 **cannot infer release/complete/ISR/synchronization** from that stream. The R1 analyzer included here is a test/reference component, not a production UART collector. The initial UDP prototype forwards the existing normalized CSV event lines; any production schema or Qt integration requires joint review.
+The STM32 trace includes task switches and a periodic TIM7 interrupt marker. It does not instrument task releases/completions, interrupt nesting/duration, or synchronization, so those metrics cannot be inferred. The R1 analyzer included here is a test/reference component, not a production UART collector. The initial UDP prototype forwards the existing normalized CSV event lines; any production schema or expanded Qt integration requires joint review.
 
 Offline exports: `docs/Step10_Export_Qt_Diagnostics.py` emits versioned `diagnostics.jsonl`, statistics, warnings and utilization CSVs. These are not yet implemented as live Qt panels. `docs/Step11_Timing_Reference_Compare.py` uses paired marker intervals and subtracts reference read overhead, but currently only synthetic example data exists. `docs/Step12_Run_Anomaly_Matrix.py` runs nine synthetic violation checks.
 

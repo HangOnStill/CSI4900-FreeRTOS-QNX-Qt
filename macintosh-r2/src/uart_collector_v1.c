@@ -37,6 +37,8 @@ typedef int UdpSocket;
 #define EVENT_SIZE 13U
 #define MAX_FRAME_SIZE 118U
 #define READ_BUFFER_SIZE 1024U
+#define TIMER_ISR_EVENT_TYPE 8U
+#define TIMER_ISR_EVENT_ID 1U
 
 typedef struct
 {
@@ -291,6 +293,19 @@ static int parse_frame(Collector *c, const uint8_t *frame, size_t size,
       {
         if (emit_gap(out) != 0)
           return -2;
+      }
+    }
+    else if (type == TIMER_ISR_EVENT_TYPE)
+    {
+      if (object_hash == TIMER_ISR_EVENT_ID)
+      {
+        if (emit_event(out, timestamp_us, "TIMER_ISR",
+                       (int)TIMER_ISR_EVENT_ID) != 0)
+          return -2;
+      }
+      else if (emit_gap(out) != 0)
+      {
+        return -2;
       }
     }
   }
