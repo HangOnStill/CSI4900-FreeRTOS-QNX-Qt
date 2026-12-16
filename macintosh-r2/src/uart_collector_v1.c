@@ -517,10 +517,19 @@ int main(int argc, char **argv)
   EventOutput event_output = {0};
   event_output.text_output = out;
   event_output.udp_legacy = udp_legacy;
+  /* Use platform-native time APIs; MinGW/MSVCRT need not expose timespec_get. */
+#ifdef _WIN32
+  FILETIME now;
+  GetSystemTimeAsFileTime(&now);
+  uint64_t session_ticks = ((uint64_t)now.dwHighDateTime << 32) | now.dwLowDateTime;
+  snprintf(event_output.session, sizeof(event_output.session), "%" PRIu64 "-%lu",
+           session_ticks, (unsigned long)GetCurrentProcessId());
+#else
   struct timespec now = {0, 0};
-  if (timespec_get(&now, TIME_UTC) != TIME_UTC) now.tv_sec = time(NULL);
+  if (clock_gettime(CLOCK_REALTIME, &now) != 0) now.tv_sec = time(NULL);
   snprintf(event_output.session, sizeof(event_output.session), "%lld-%ld-%ld",
            (long long)now.tv_sec, (long)now.tv_nsec, (long)getpid());
+#endif
   event_output.socket = INVALID_UDP_SOCKET;
   if (udp_host && open_udp(&event_output, udp_host, udp_port) != 0)
   {
