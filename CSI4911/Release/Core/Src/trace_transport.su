@@ -1,0 +1,4 @@
+../Core/Src/trace_transport.c:58:6:TraceTransport_Init	48	static
+../Core/Src/trace_transport.c:85:6:TraceTransport_SendPending	48	static
+../Core/Src/trace_transport.c:140:10:TraceTransport_GetErrorCount	0	static
+../Core/Src/trace_transport.c:145:10:TraceTransport_GetTransmittedByteCount	0	static

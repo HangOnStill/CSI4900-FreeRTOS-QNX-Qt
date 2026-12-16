@@ -43,7 +43,9 @@ static int feed_events(m2_engine *m,const char *path){
    int id;int n=sscanf(line,"%" SCNu64 ",%31[^,],%d %c",&ev.ts,name,&id,&extra);
    if(n==2 && strcmp(name,"GAP")==0){id=-1;}
    else if(n!=3){fprintf(stderr,"R2 invalid event line %d: %s\n",row,line);fail++;continue;}
-   if(m2_parse_type(name,&ev.type)!=0){fprintf(stderr,"R2 unknown event %s\n",name);fail++;continue;}
+   if(m->switch_only && strcmp(name,"TRACE_LOSS")==0){ev.type=M2_GAP;id=-1;}
+   else if(m->switch_only && strcmp(name,"TIMER_ISR")==0){continue;}
+   else if(m2_parse_type(name,&ev.type)!=0){fprintf(stderr,"R2 unknown event %s\n",name);fail++;continue;}
    ev.id=id;
    if(m2_feed(m,&ev)!=0)fail++;
  }
@@ -51,8 +53,10 @@ static int feed_events(m2_engine *m,const char *path){
  fclose(f);return fail?-1:0;
 }
 int main(int argc,char **argv){
+ int live=argc>1 && strcmp(argv[1],"--live")==0;
+ if(live){--argc;++argv;}
  if(argc<3||argc>4){
-   fprintf(stderr,"Usage: %s config.csv decoded_events.csv [window_us]\n",argv[0]);return 2;
+   fprintf(stderr,"Usage: %s [--live] config.csv decoded_events.csv [window_us]\n",argv[0]);return 2;
  }
  uint64_t win=10000;
  if(argc==4){
@@ -62,6 +66,7 @@ int main(int argc,char **argv){
  }
  m2_engine m;
  m2_init(&m,stdout,win);
+ if(live)m2_enable_live_switch_mode(&m);
  if(configure(&m,argv[1])!=0)return 2;
  int feed_ok=feed_events(&m,argv[2]);
  int final=m2_finish(&m);

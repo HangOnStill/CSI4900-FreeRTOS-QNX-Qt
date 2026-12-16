@@ -1,0 +1,3 @@
+../Core/Src/trace_interrupt.c:7:19:TraceInterrupt_Init	32	static
+../Core/Src/trace_interrupt.c:34:6:TraceInterrupt_IRQHandler	0	static
+../Core/Src/trace_interrupt.c:39:6:HAL_TIM_Base_MspInit	16	static

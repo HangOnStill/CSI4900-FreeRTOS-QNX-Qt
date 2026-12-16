@@ -14,6 +14,7 @@ void m2_init(m2_engine *m, FILE *out, uint64_t window) {
  fprintf(out,"M2_FORMAT,version=2,timebase=normalized_us,window_us=%" PRIu64
              ",model=single_core_exclusive,unknown_not_idle=1\n",window);
 }
+void m2_enable_live_switch_mode(m2_engine *m) { m->switch_only=1; }
 int m2_config_task(m2_engine *m, int id) {
  if(id<0||id>=M2_MAX_TASKS)return -1;
  m->tasks[id].configured=1;
@@ -29,8 +30,8 @@ int m2_config_isr(m2_engine *m, int id, uint64_t budget) {
 }
 int m2_parse_type(const char *name,m2_event_type *type) {
  static const char *names[]={"RELEASE","SWITCH_IN","SWITCH_OUT","COMPLETE","BLOCK",
-                              "UNBLOCK","ISR_ENTER","ISR_EXIT","GAP"};
- for(int i=0;i<9;i++)if(strcmp(name,names[i])==0){*type=(m2_event_type)i;return 0;}
+                              "UNBLOCK","ISR_ENTER","ISR_EXIT","GAP","CYCLE_BEGIN","CYCLE_END"};
+ for(int i=0;i<11;i++)if(strcmp(name,names[i])==0){*type=(m2_event_type)i;return 0;}
  return -1;
 }
 static int emit_window(m2_engine *m, uint64_t end) {
@@ -68,10 +69,11 @@ static int advance(m2_engine *m,uint64_t ts,int gap_before) {
  for(uint64_t p=m->previous;p<ts;) {
    uint64_t end=ts<m->window_end?ts:m->window_end;
    uint64_t dt=end-p;
-   if(m->windows>=M2_MAX_WINDOWS) {
+   if(!m->switch_only && m->windows>=M2_MAX_WINDOWS) {
      warning(m,"WINDOW_LIMIT_REACHED",-1,p);return -1;
    }
    if(gap_before) {
+      m->w_gap=1;
       m->w_unknown+=dt;m->unknown_total+=dt;
    }else if(m->depth>0) {
       int id=m->stack[m->depth-1].id;
@@ -104,7 +106,8 @@ static void invalid_state(m2_engine *m,const char *reason,int id,uint64_t ts){
  m->depth=0;
 }
 int m2_feed(m2_engine *m,const m2_event *ev) {
- if(!ev||ev->type<M2_RELEASE||ev->type>M2_GAP)return -1;
+ if(!ev||ev->type<M2_RELEASE||ev->type>M2_CYCLE_END)return -1;
+ if(!m->switch_only && ev->type>M2_GAP)return -1;
  if(advance(m,ev->ts,ev->type==M2_GAP)!=0)return -1;
  int id=ev->id;
  if(ev->type==M2_GAP){
@@ -147,6 +150,7 @@ int m2_feed(m2_engine *m,const m2_event *ev) {
    invalid_state(m,"UNKNOWN_TASK",id,ev->ts);return -1;
  }
  m2_task *t=&m->tasks[id];
+ if(ev->type==M2_CYCLE_BEGIN||ev->type==M2_CYCLE_END)return 0;
  switch(ev->type) {
  case M2_RELEASE:
    if(id==m->idle_id||t->active){
@@ -154,11 +158,12 @@ int m2_feed(m2_engine *m,const m2_event *ev) {
    }
    t->active=1;t->blocked=0;break;
  case M2_SWITCH_IN:
-   if(m->depth||m->running>=0||(id!=m->idle_id&&(!t->active||t->blocked))){
+   if(m->depth||m->running>=0||(!m->switch_only&&id!=m->idle_id&&(!t->active||t->blocked))){
      invalid_state(m,"INVALID_SWITCH_IN",id,ev->ts);return -1;
    }
    m->running=id;break;
  case M2_SWITCH_OUT:
+   if(m->switch_only && m->running<0 && !m->depth)break;
    if(m->depth||m->running!=id){
      invalid_state(m,"INVALID_SWITCH_OUT",id,ev->ts);return -1;
    }

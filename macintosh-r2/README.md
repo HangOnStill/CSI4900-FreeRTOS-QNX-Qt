@@ -1,32 +1,13 @@
-# Macintosh R2 — QNX timing metrics and diagnostics
+# Macintosh R2 timing engine and live integration candidate
 
-**CSI 4900 (Fall 2026), integration candidate — not a finished end-to-end release.** This folder contains the Macintosh-side portable C11 timing engine, a normalized event CLI, Qt-neutral JSONL/CSV exporter, timer-comparison harness, synthetic fixtures and tests. Xavier's firmware/collector/Qt work is not contained here.
+This branch extends the December 15 hardware demonstration source with version 2 firmware instrumentation, loss-aware UART/UDP collection and a live Qt R2 summary. It is not a hardware-accepted release. See docs/LIVE_TRACE_EVENT_PROTOCOL.md for the actual event contract and limits.
 
-## Build and test
+Build: on Linux/macOS run sh build_host.sh, then python3 -m unittest discover -s tests -v. On Windows with GCC run build_host.cmd, then py -3 -m unittest discover -s tests -v. QNX: set QNX_SDP_DIR and run build_qnx.cmd. Rebuild STM32 firmware in STM32CubeIDE and Qt viewer in Qt Creator (Widgets and Network). All three targets must be rebuilt for version 2.
 
-On Windows with GCC in PATH:
+The QNX collector retains its executable name uart_collector_v1, and accepts v1/v2 frames. Use --fixture capture.bin for offline replay or --device /dev/ser2 for hardware; --cycles-per-us 16 is nominal and must be verified. Use --output decoded_events.csv for local CSV and --udp-host <PC IPv4> --udp-port 5005 for sequenced live transport. --udp-legacy enables the old three-field UDP format without network sequence tracking.
 
-```powershell
-cd macintosh-r2
-cmd /c build_host.cmd
-py -3 -m unittest tests.test_metrics_v2 tests.test_qt_export_v2 tests.test_timer_reference_v2 tests.test_r1_r2_consistency -v
-.\build\trace_metrics_v2_host.exe .\fixtures\config.csv .\fixtures\r2_nested_gap.csv 100
-```
+R2 strict offline tests remain separate. Run trace_metrics_v2 --live fixtures/live_config.csv decoded_events.csv 100000 for observed single-core CPU accounting. The live adapter accepts task switches, cycle markers, paired TIM7 interrupts, and loss records. It does not infer releases, deadlines or blocking reasons. Legacy TIMER_ISR markers cannot establish ISR duration. Idle classification depends on the actual firmware idle name. The Qt timeline retains the most recent 500 events; statistics accumulate within a collector session.
 
-On Linux/macOS with a C compiler: `sh build_host.sh` followed by `python3 -m unittest discover -s tests -v` (note that the tests also require the host binaries to have the published `.exe` names). For QNX 8 on Windows, set `QNX_SDP_DIR` to the installed SDK root and run `build_qnx.cmd` — this builds AArch64 but does not certify native execution.
+Historical evidence from the previous development stage: 22/22 local Pi UART loopback bytes, 12/12 R1 QNX smoke checks, 11/11 provisional UDP reception and 25 host regressions plus nine synthetic anomaly checks were documented before this branch. Xavier reported a hardware-to-Qt demonstration in December; these are not tests of this candidate. New host fixture tests are included; execution, STM32/Qt builds and QNX native acceptance remain to be recorded.
 
-## Scope and data contract
-
-Input: **validated, timestamp-ordered normalized microsecond events**, with explicit GAP on missing/corrupt frame or source overflow. Supported tokens: RELEASE, SWITCH_IN, SWITCH_OUT, COMPLETE, BLOCK, UNBLOCK, ISR_ENTER, ISR_EXIT, GAP. The optional `IDLE,<id>` configuration describes an observed idle actor. Unknown CPU time is never fabricated as idle. ISR inclusive durations and exclusive execution time differ under nesting. CPU/task/ISR/idle/unknown exclusive time sums to each window length.
-
-The source-derived November 15 STM32 v1 protocol contains only task switch events, so R2 **cannot infer release/complete/ISR/synchronization** from that stream. The R1 analyzer included here is a test/reference component, not a production UART collector. All wire protocol and live UDP/Qt interface changes require Xavier's review.
-
-Offline exports: `docs/Step10_Export_Qt_Diagnostics.py` emits versioned `diagnostics.jsonl`, statistics, warnings and utilization CSVs. These are not yet implemented as live Qt panels. `docs/Step11_Timing_Reference_Compare.py` uses paired marker intervals and subtracts reference read overhead, but currently only synthetic example data exists. `docs/Step12_Run_Anomaly_Matrix.py` runs nine synthetic violation checks.
-
-## Verification
-
-**PASS:** host GCC and QNX AArch64 cross-build (local development environment); 25 host regressions and nine R1 anomaly fixtures; 22/22 physical Pi GPIO UART2 loopback from previous local work; preexisting R1 12/12 QNX smoke and 11/11 provisional UDP reception.
-
-**PENDING/NOT TESTED:** native R2 on QNX (last attempt produced `SSHException: No existing session`), any live NUCLEO→QNX→Qt trace, Xavier's live Qt statistics panels, firmware ISR/mutex/semaphore/queue hooks, independent hardware timer validation, C0–C3 and 30-minute stability evaluation.
-
-See `docs/INTEGRATION_STATUS.md` and `docs/R2_FIRMWARE_EVENTS_PROPOSAL.md`. No passwords, host-key pins, generated binaries or Pi boot image are committed.
+Project scope: no additional mutex/semaphore/queue instrumentation, priority-inheritance experiments, independent timer comparison or offline Qt statistics requirement. See docs/INTEGRATION_STATUS.md for historical context.
