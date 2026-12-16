@@ -8,6 +8,6 @@ Fall 2026 Honours Project: Real-Time FreeRTOS Trace Visualization and Timing Ana
 
 NUCLEO-L552ZE-Q / FreeRTOS → 3.3 V UART → Raspberry Pi 4B / QNX → Ethernet / UDP → PC / Qt.
 
-The first proposed contribution is the independent [Macintosh R2 metrics and diagnostics module](macintosh-r2/README.md). It includes normalized-event timing analysis, offline Qt-neutral exports, synthetic fixtures and regression tests; it is **not** a completed integrated hardware demonstration. Xavier's firmware and Qt components will be integrated only after the event and transport contracts are agreed.
+The integrated main branch contains Xavier's STM32 and Qt baseline and the Macintosh R2 timing analysis and v2 trace integration. The team reports a successful physical pipeline demonstration; the exact tested revision and quantitative evidence for the merged v2 changes remain to be recorded. See [individual contributions and portfolio overview](README.txt), [Macintosh R2 metrics and diagnostics](macintosh-r2/README.md), and the [live protocol contract](macintosh-r2/docs/LIVE_TRACE_EVENT_PROTOCOL.md).
 
 **Development policy:** use review branches and pull requests; do not commit credentials, host keys, QNX boot images, unreviewed hardware logs, or generated build directories.
